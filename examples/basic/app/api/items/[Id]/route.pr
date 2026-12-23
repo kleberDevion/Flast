@@ -1,0 +1,10 @@
+from '../../../../framework/ctx' import Q
+
+funct Get(Ctx) {
+    str Id = Ctx["params"].get("Id", "?");
+    str Qs = Q(Ctx, "q", "");
+    return {"item": Id, "q": Qs}
+}
+funct Delete(Ctx) {
+    return {"deleted": Ctx["params"].get("Id", "?")}
+}

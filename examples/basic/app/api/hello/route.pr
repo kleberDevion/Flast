@@ -1,0 +1,6 @@
+funct Get(Ctx) {
+    return {"ok": True, "msg": "hello", "query": Ctx["query"]}
+}
+funct Post(Ctx) {
+    return {"recebido": Ctx["body"], "metodo": Ctx["method"]}
+}

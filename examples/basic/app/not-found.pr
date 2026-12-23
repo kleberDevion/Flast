@@ -1,0 +1,4 @@
+from '../framework/html' import H
+funct Render(Ctx) {
+    return "<div class=\"nf\"><h1>404</h1><p>Nao achei: " + H(Ctx["path"]) + "</p></div>"
+}

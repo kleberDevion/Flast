@@ -1,0 +1,7 @@
+# Flast — project entry re-export, so pages can `import flast`.
+from '../../Flast/flast' import Create, Run, Serve, App, Rotas, AppDir, Info, Esc, Registrar, Pegar
+from '../../Flast/component' import Props, Filhos, Classe, Se, Atributos, Criar, Compor, Repeat
+from '../../Flast/jsx' import Tag, ParaCada, Fragmento, Componente
+from '../../Flast/tags' import Div, H1, P, A, Ul, Li, Span, Br, Img
+from '../../Flast/css' import StyleTag, Estilo, StyleAttr, Regra, Sheet
+from '../../Flast/priority' import DaTag, Resolver, CssSpec, CssOrdenar, CssTexto

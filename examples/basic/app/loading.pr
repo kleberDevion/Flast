@@ -1,0 +1,3 @@
+funct Render(Ctx) {
+    return "<div class=\"loading\">Carregando...</div>"
+}
