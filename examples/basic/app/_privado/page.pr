@@ -1,3 +1,0 @@
-funct Render(Ctx) {
-    return "nao deveria existir"
-}

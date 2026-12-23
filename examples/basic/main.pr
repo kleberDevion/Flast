@@ -1,9 +1,0 @@
-# Flast — entrada do projeto
-import flast
-from './flast.carregadores' import Carregar
-
-if __name__ == "main" {
-    flast.Create("basic");
-    Carregar();
-    flast.Run()
-}

@@ -1,4 +1,0 @@
-from '../framework/html' import H
-funct Render(Ctx, Err) {
-    return "<div class=\"erro\"><h1>Erro " + str(Err["status"]) + "</h1><p>" + H(Err["mensagem"]) + "</p></div>"
-}
