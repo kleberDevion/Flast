@@ -1,0 +1,425 @@
+# Flast — Transpilador JSX (.fhx -> Jinga) usando a lib `regex`
+#
+# Le um arquivo com JSX (extensao .fhx) e devolve Jinga puro:
+#
+#   <Div class="x">{Nome}</Div>    ->  _JsxTag("div", {"class": "x"}, [Nome])
+#   <Titulo texto="Ola" />         ->  _JsxComp(Titulo, {"texto": "Ola"}, [])
+#   <>a{b}</>                      ->  _JsxFrag(["a", b])
+#   {...spread}                    ->  _JsxSpread(props, ...)
+#
+# Uso: jinga tools/flast-jsx.pr <arquivo.fhx> [-o saida.pr]
+# (sem -o, imprime no stdout).
+
+import os
+import sys
+import regex
+
+# Tags HTML conhecidas (Div/H1/P... -> _JsxTag em minuscula; nome
+# Maiusculo fora desta lista -> componente _JsxComp).
+list TagsConhecidas = ["div", "span", "p", "h1", "h2", "h3", "h4", "h5", "h6", "a",
+"header", "nav", "main", "footer", "section", "article", "aside", "ul", "ol", "li",
+"table", "thead", "tbody", "tr", "th", "td", "form", "label", "input", "button",
+"select", "textarea", "option", "img", "br", "hr", "strong", "em", "b", "i", "code",
+"pre", "small", "mark", "figure", "figcaption", "video", "audio", "canvas", "iframe",
+"blockquote", "dl", "dt", "dd", "details", "summary", "dialog", "fieldset", "legend"]
+
+funct EhTagConhecida(Nome) {
+    str N = Nome.lower();
+    for each T in TagsConhecidas {
+        if N == T { return True }
+    }
+    return False
+}
+
+funct EhComponente(Nome) {
+    if Nome == "" { return False }
+    # pega a base antes do '.' (ex.: Comp.Sub)
+    str Base = Nome;
+    int P = Nome.find(".");
+    if P >= 0 { Base = Nome[0:P] }
+    if Base == "" { return False }
+    # comeca com maiuscula?
+    str C = Base[0];
+    if C.lower() == C { return False }
+    if EhTagConhecida(Base) == True { return False }
+    return True
+}
+
+# ---------------------------------------------------------------------------
+# Parser de JSX: caractere a caractere (strings/chaves/expressoes contam)
+# ---------------------------------------------------------------------------
+
+funct EhEspaco(Ch) {
+    if Ch == " " or Ch == "\t" or Ch == "\n" or Ch == "\r" { return True }
+    return False
+}
+
+funct EhAlfa(Ch) {
+    if Ch == "_" { return True }
+    str C = Ch.lower();
+    if C >= "a" and C <= "z" { return True }
+    return False
+}
+
+funct EhIdent(Ch) {
+    if EhAlfa(Ch) { return True }
+    if Ch >= "0" and Ch <= "9" { return True }
+    return False
+}
+
+# Leia um nome [A-Za-z_][A-Za-z0-9_.-]* em S a partir de Pos.
+funct LeNome(S, Pos) {
+    int I = Pos;
+    int N = len(S);
+    if I >= N or EhAlfa(S[I]) == False { return "" }
+    str Nome = S[I];
+    I = I + 1;
+    while I < N {
+        str C = S[I];
+        if EhIdent(C) or C == "." or C == "-" {
+            Nome = Nome + C;
+            I = I + 1
+        } else { break }
+    }
+    return Nome
+}
+
+funct PularEspaco(Est) {
+    str S = Est["s"];
+    int I = Est["i"];
+    int N = len(S);
+    while I < N and EhEspaco(S[I]) { I = I + 1 }
+    Est["i"] = I
+    return I
+}
+
+# Le uma expressao Jinga dentro de { ... } (balanceando chaves e strings).
+funct LerExpressao(Est) {
+    str S = Est["s"];
+    int I = Est["i"];
+    int N = len(S);
+    if I >= N or S[I] != "{" { return "" }
+    I = I + 1;
+    int Depth = 1;
+    int Start = I;
+    while I < N and Depth > 0 {
+        str C = S[I];
+        if C == "\"" or C == "'" {
+            str Q = C;
+            I = I + 1;
+            while I < N and S[I] != Q {
+                if S[I] == "\\" { I = I + 1 }
+                I = I + 1
+            }
+            I = I + 1;
+            continue
+        }
+        if C == "{" { Depth = Depth + 1 }
+        elif C == "}" { Depth = Depth - 1; if Depth == 0 { Est["i"] = I + 1; return S[Start:I] } }
+        I = I + 1
+    }
+    Est["erro"] = "chave nao fechada";
+    return ""
+}
+
+funct LerString(Est) {
+    str S = Est["s"];
+    int I = Est["i"];
+    int N = len(S);
+    str Q = S[I];
+    I = I + 1;
+    int Start = I;
+    while I < N and S[I] != Q {
+        if S[I] == "\\" { I = I + 1 }
+        I = I + 1
+    }
+    Est["i"] = I + 1;
+    return S[Start:I]
+}
+
+# Atributos: lista de [nome, tipo, valor] (tipo: "str"/"expr"/"bool"),
+# spread = ["...", "expr", expr].
+funct LerAtributos(Est) {
+    str S = Est["s"];
+    list Attrs = [];
+    while True {
+        PularEspaco(Est);
+        int I = Est["i"];
+        if I >= len(S) { break }
+        if S[I] == "/" and I + 1 < len(S) and S[I + 1] == ">" { break }
+        if S[I] == ">" { break }
+        if S[I] == "{" {
+            str E = LerExpressao(Est).strip();
+            if E.startswith("...") { E = E[3:] }
+            Attrs.append(["...", "expr", E.strip()]);
+            continue
+        }
+        str Nome = LeNome(S, I);
+        if Nome == "" { Est["erro"] = "atributo invalido"; break }
+        Est["i"] = I + len(Nome);
+        PularEspaco(Est);
+        int J = Est["i"];
+        if J < len(S) and S[J] == "=" {
+            Est["i"] = J + 1;
+            PularEspaco(Est);
+            int K = Est["i"];
+            if K < len(S) and (S[K] == "\"" or S[K] == "'") {
+                Attrs.append([Nome, "str", LerString(Est)]);
+                continue
+            }
+            if K < len(S) and S[K] == "{" {
+                str E2 = LerExpressao(Est);
+                Attrs.append([Nome, "expr", E2.strip()]);
+                continue
+            }
+            Est["erro"] = "valor de atributo invalido";
+            break
+        }
+        Attrs.append([Nome, "bool", "True"])
+    }
+    return Attrs
+}
+
+# Filhos ate </nome> (ou </> para fragmento).
+funct LerFilhos(Est, NomeTag) {
+    str S = Est["s"];
+    int N = len(S);
+    list Kids = [];
+    while Est["i"] < N {
+        int I = Est["i"];
+        str C = S[I];
+        if C == "<" {
+            if NomeTag == "" and I + 2 < N and S[I + 1] == "/" and S[I + 2] == ">" {
+                Est["i"] = I + 3;
+                return Kids
+            }
+            if I + 1 < N and S[I + 1] == "/" {
+                Est["i"] = I + 2;
+                PularEspaco(Est);
+                str Fech = LeNome(S, Est["i"]);
+                Est["i"] = Est["i"] + len(Fech);
+                PularEspaco(Est);
+                int K = Est["i"];
+                if K < N and S[K] == ">" { Est["i"] = K + 1 }
+                if Fech != NomeTag { Est["erro"] = "fecha <" + Fech + "> mas abriu <" + NomeTag + ">" }
+                return Kids
+            }
+            Kids.append(LerElemento(Est));
+            continue
+        }
+        if C == "{" {
+            str E = LerExpressao(Est).strip();
+            if E != "" { Kids.append(["expr", E]) }
+            continue
+        }
+        # texto ate o proximo < ou {
+        int Fim = I;
+        while Fim < N and S[Fim] != "<" and S[Fim] != "{" { Fim = Fim + 1 }
+        str Txt = S[I:Fim];
+        Est["i"] = Fim;
+        if Txt.strip() != "" { Kids.append(["text", Txt]) }
+    }
+    Est["erro"] = "elemento <" + NomeTag + "> nao fechado";
+    return Kids
+}
+
+funct LerElemento(Est) {
+    str S = Est["s"];
+    int I = Est["i"];
+    if I >= len(S) or S[I] != "<" { Est["erro"] = "esperava <"; return ["text", ""] }
+    Est["i"] = I + 1;
+    if Est["i"] < len(S) and S[Est["i"]] == ">" {
+        Est["i"] = Est["i"] + 1;
+        return ["frag", LerFilhos(Est, "")]
+    }
+    str Nome = LeNome(S, Est["i"]);
+    Est["i"] = Est["i"] + len(Nome);
+    list Attrs = LerAtributos(Est);
+    PularEspaco(Est);
+    int J = Est["i"];
+    if J + 1 < len(S) and S[J] == "/" and S[J + 1] == ">" {
+        Est["i"] = J + 2;
+        return ["el", Nome, Attrs, []]
+    }
+    if J < len(S) and S[J] == ">" {
+        Est["i"] = J + 1;
+        return ["el", Nome, Attrs, LerFilhos(Est, Nome)]
+    }
+    Est["erro"] = "esperava > ou />";
+    return ["text", ""]
+}
+
+# ---------------------------------------------------------------------------
+# Codigo gerado
+# ---------------------------------------------------------------------------
+
+funct EscCodigo(S) {
+    str T = str(S);
+    T = T.replace("\\", "\\\\");
+    T = T.replace("\"", "\\\"");
+    T = T.replace("\n", "\\n");
+    T = T.replace("\r", "");
+    return T
+}
+
+funct CodigoProps(ListaAttrs) {
+    list Normais = [];
+    list Spreads = [];
+    for each A in ListaAttrs {
+        str Nome = A[0];
+        str Tipo = A[1];
+        str Valor = A[2];
+        if Nome == "..." { Spreads.append(Valor); continue }
+        if Tipo == "str" { Normais.append("\"" + Nome + "\": \"" + EscCodigo(Valor) + "\"") }
+        elif Tipo == "expr" { Normais.append("\"" + Nome + "\": " + Transpilar(Valor)[0]) }
+        else { Normais.append("\"" + Nome + "\": True") }
+    }
+    str Code = "{" + ", ".join(Normais) + "}";
+    for each Sp in Spreads { Code = "_JsxSpread(" + Code + ", " + Sp + ")" }
+    return Code
+}
+
+funct CodigoFilhos(ListaKids) {
+    list Itens = [];
+    for each K in ListaKids {
+        str Tipo = K[0];
+        if Tipo == "text" { Itens.append("\"" + EscCodigo(K[1]) + "\"") }
+        elif Tipo == "expr" { Itens.append(Transpilar(K[1])[0]) }
+        elif Tipo == "el" or Tipo == "frag" { Itens.append(CodigoElemento(K)) }
+    }
+    return "[" + ", ".join(Itens) + "]"
+}
+
+funct CodigoElemento(Node) {
+    str Tipo = Node[0];
+    if Tipo == "frag" { return "_JsxFrag(" + CodigoFilhos(Node[1]) + ")" }
+    str Nome = Node[1];
+    str Props = CodigoProps(Node[2]);
+    str K = CodigoFilhos(Node[3]);
+    if EhComponente(Nome) { return "_JsxComp(" + Nome + ", " + Props + ", " + K + ")" }
+    return "_JsxTag(\"" + Nome.lower() + "\", " + Props + ", " + K + ")"
+}
+
+# ---------------------------------------------------------------------------
+# Contexto: `<` inicia JSX? (regex)
+# ---------------------------------------------------------------------------
+
+# Um `<` inicia JSX se vier depois de espaco, inicio ou de um dos
+# simbolos que esperam expressao: = ( , [ { : ? ;
+R_PRE_JSX = regex.compile(r"(?:^|[\s=(\[{:?;])\s*$");
+
+# O proprio "<" + (letra | '_' | '>')
+R_INICIO_JSX = regex.compile(r"^<(?:[A-Za-z_]|>)");
+
+funct InicioJsx(Src, I) {
+    if I >= len(Src) or Src[I] != "<" { return False }
+    str Resto = Src[I:];
+    if R_INICIO_JSX.search(Resto) == False { return False }
+    # contexto: o texto antes de I termina em delimitador
+    str Antes = Src[0:I];
+    return R_PRE_JSX.search(Antes) == True
+}
+
+# ---------------------------------------------------------------------------
+# Ponto de entrada: Transpilar(texto) -> [texto_novo, alterou]
+# ---------------------------------------------------------------------------
+
+# Tokens que nao devem ser varridos: comentarios (# ate o fim da linha) e
+# strings.  A regex pula esses trechos (ver Transpilar).
+R_COMENTARIO = regex.compile(r"#[^\n]*");
+R_STRING = regex.compile("\x22(?:[^\x22\\\\]|\\\\.)*\x22|\x27(?:[^\x27\\\\]|\\\\.)*\x27");
+
+funct Transpilar(Src) {
+    int N = len(Src);
+    int I = 0;
+    list Out = [];
+    bool Alterou = False;
+    while I < N {
+        # comentario: copia inteiro
+        str Resto = Src[I:];
+        c = R_COMENTARIO.match(Resto);
+        if c == True {
+            int Fim = Resto.find("\n");
+            if Fim < 0 { Fim = len(Resto) }
+            Out.append(Resto[0:Fim]);
+            I = I + Fim;
+            continue
+        }
+        # string tripla (aspas-triplas), com ou sem prefixo f: copia inteira
+        str Tripla = "";
+        if Resto.startswith('"""') { Tripla = '"""' }
+        elif Resto.startswith("'''") { Tripla = "'''" }
+        elif Resto.startswith('f"""') { Tripla = 'f"""' }
+        elif Resto.startswith("f'''") { Tripla = "f'''" }
+        if Tripla != "" {
+            str Delim = Tripla;
+            if Delim.startswith("f") { Delim = Delim[1:] }
+            int FimT = Resto.find(Delim, len(Delim));
+            if FimT >= 0 { FimT = FimT + len(Delim) } else { FimT = len(Resto) }
+            Out.append(Resto[0:FimT]);
+            I = I + FimT;
+            continue
+        }
+        # string simples: copia inteira
+        s = R_STRING.match(Resto);
+        if s == True {
+            str T = Resto;
+            int Fim2 = T.find("\n");
+            # a string pode ser multilinha? nao em jinga; corta no fim
+            list M = R_STRING.findall(Resto);
+            if len(M) > 0 {
+                Out.append(M[0]);
+                I = I + len(M[0]);
+                continue
+            }
+        }
+        if Src[I] == "<" and InicioJsx(Src, I) == True {
+            dict Est = {"s": Src, "i": I, "erro": ""};
+            list Node = LerElemento(Est);
+            if Est["erro"] == "" {
+                str Code = CodigoElemento(Node);
+                if Code != "" {
+                    Out.append(Code);
+                    I = Est["i"];
+                    Alterou = True;
+                    continue
+                }
+            }
+        }
+        Out.append(Src[I]);
+        I = I + 1
+    }
+    return ["".join(Out), Alterou]
+}
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+funct Principal() {
+    list Args = sys.argv;
+    if len(Args) < 2 {
+        post("uso: jinga tools/flast-jsx.pr <arquivo.fhx> [-o saida.pr]");
+        return Null
+    }
+    str Arq = Args[1];
+    str Src = os.readFile(Arq);
+    list R = Transpilar(Src);
+    int SaidaPos = -1;
+    int I = 0;
+    while I < len(Args) {
+        if Args[I] == "-o" and I + 1 < len(Args) { SaidaPos = I + 1 }
+        I = I + 1
+    }
+    if SaidaPos >= 0 {
+        os.writeFile(Args[SaidaPos], R[0]);
+        post("jsx: " + Args[SaidaPos])
+    } else {
+        post(R[0])
+    }
+    return Null
+}
+
+if __name__ == "main" {
+    Principal()
+}

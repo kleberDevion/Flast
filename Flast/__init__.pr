@@ -1,0 +1,30 @@
+# Flast — pacote: um import so para o app (`from '../framework' import H, Div, Tag`)
+#
+# Reexporta os nomes publicos (funct e classes) dos modulos do framework.
+# O dono de cada nome e o primeiro modulo na ordem abaixo que o define.
+# Nomes privados (`_...`) ficam no modulo de origem.
+from .flast import Create, App, Rotas, AppDir, Debug, Registrar, Pegar, Esc
+from .flast import RespHtml, ComoHtml, ErroHtml, EmbrulharLayouts, EmbrulharDocumento, RodarMiddlewares, RespostaDeParada, RespostaDeCtx
+from .flast import RespostaDeErroCtx, AplicarCabecalhos, RenderPagina, RenderLoading, RenderErro, RenderNotFound, VerbosDe, RenderRota
+from .flast import RenderRedirect, NormalizaPath, Despachar, Pagina404, HandlerFallback, RegistrarNoJinker, Run, Serve
+from .flast import Info, MimeDe, ServirStatic, CssGlobais
+from .component import Props, Filhos, Classe, Se, Atributos, Criar, Compor, Repeat
+from .jsx import PropsHtml, Tag, Fragmento, ParaCada, Componente
+from .tags import Div, Span, P, H1, H2, H3, H4, H5
+from .tags import H6, A, Header, Nav, Main, Footer, Section, Article
+from .tags import Aside, Ul, Ol, Li, Table, Thead, Tbody, Tr
+from .tags import Th, Td, Form, Label, Input, Button, Select, Textarea
+from .tags import Option, Img, Br, Hr, Strong, Em, B, I
+from .tags import Code, Pre, Small, Mark, Figure, Figcaption, Video, Audio
+from .tags import Canvas, Iframe, Blockquote, Dl, Dt, Dd, Details, Summary
+from .tags import Dialog, Fieldset, Legend
+from .html import H, Doctype, HeadHtml, Documento, Lista
+from .css import StyleTag, Estilo, StyleAttr, Regra, Sheet, Spec
+from .priority import Definir, DaTag, Resolver, CssSpec, CssAntesDe, CssOrdenar, CssTexto
+from .router import EhGrupo, EhPrivado, EhCatchAll, EhDinamico, NomeDinamico, SegmentosDe, ExtensaoDe, NomeSemExt
+from .router import SegsUrl, UrlDe, AchaNome, AchaRedirect, Walk, HerdarBoundaries, Montar, Prof
+from .router import Fixos, TemCatch, AntesDe, Ordena, Casa, Achar, AcharNotFound, AcharNotFoundGlobal
+from .router import LayoutsDa, Tem, MiddlewaresDa, Listar
+from .ctx import LerCookies, UrlCompleta, BuscaSimples, V, Redirecionar, NaoEncontrado, ErroHttp, Respondido
+from .ctx import JsonCtx, Q, Param, EhRedirect, EhNaoEncontrado, EhResposta, EhErro
+from .middleware import Aplicar

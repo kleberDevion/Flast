@@ -3,4 +3,5 @@
 !language-configuration.json
 !syntaxes/**
 !src/**
+!server/**
 !README.md

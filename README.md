@@ -8,17 +8,17 @@ Everything in this repository is written in Jinga — the runtime, the build too
 
 | Path | Description |
 |---|---|
-| `framework/` | Framework runtime written in Jinga |
-| `framework/flast.pr` | Core: app creation, request dispatch, page rendering, jinker fallback handlers |
-| `framework/router.pr` | Scans `app/`, orders routes by specificity, matches params and catch-all segments |
-| `framework/ctx.pr` | Request context (`Ctx`) and navigation/response helpers |
-| `framework/middleware.pr` | Middleware execution |
-| `framework/html.pr` | `Esc`/`H`, `Documento` (document shell), `HeadHtml` |
-| `framework/component.pr` | Component helpers: `Props`, `Filhos`, `Classe`, `Se`, `Atributos`, `Criar`, `Compor`, `Repeat` |
-| `framework/jsx.pr` | JSX runtime targets: `_JsxTag`, `_JsxComp`, `_JsxFrag`, `_JsxSpread`, plus `Tag`, `ParaCada`, `Se` |
-| `framework/tags.pr` | One Jinga function per HTML tag (`Div`, `H1`, `P`, `A`, `Ul`, `Li`, ...) |
-| `framework/css.pr` | CSS helpers: `Estilo`, `StyleAttr`, `Regra`, `Sheet`, `StyleTag`, `Spec` |
-| `framework/priority.pr` | Component/tag priority table and CSS specificity/cascade helpers |
+| `Flast/` | Framework runtime written in Jinga |
+| `Flast/flast.pr` | Core: app creation, request dispatch, page rendering, jinker fallback handlers |
+| `Flast/router.pr` | Scans `app/`, orders routes by specificity, matches params and catch-all segments |
+| `Flast/ctx.pr` | Request context (`Ctx`) and navigation/response helpers |
+| `Flast/middleware.pr` | Middleware execution |
+| `Flast/html.pr` | `Esc`/`H`, `Documento` (document shell), `HeadHtml` |
+| `Flast/component.pr` | Component helpers: `Props`, `Filhos`, `Classe`, `Se`, `Atributos`, `Criar`, `Compor`, `Repeat` |
+| `Flast/jsx.pr` | JSX runtime targets: `_JsxTag`, `_JsxComp`, `_JsxFrag`, `_JsxSpread`, plus `Tag`, `ParaCada`, `Se` |
+| `Flast/tags.pr` | One Jinga function per HTML tag (`Div`, `H1`, `P`, `A`, `Ul`, `Li`, ...) |
+| `Flast/css.pr` | CSS helpers: `Estilo`, `StyleAttr`, `Regra`, `Sheet`, `StyleTag`, `Spec` |
+| `Flast/priority.pr` | Component/tag priority table and CSS specificity/cascade helpers |
 | `tools/flast-build.pr` | Build: generates `flast.carregadores.pr` and transpiles `.fhx` files into `flast.gerado/` |
 | `tools/flast-jsx.pr` | JSX transpiler: `.fhx` → Jinga (`_JsxTag`, `_JsxComp`, `_JsxFrag`, `_JsxSpread`) |
 | `tools/flast-lsp.pr` | Language Server (JSON-RPC over stdio) for `.fhx` files |
@@ -93,7 +93,7 @@ A page exports `Render(Ctx)`. It returns an HTML string.
 
 ```jinga
 # app/users/[Id]/page.pr
-from '../../framework/html' import H
+from '../../Flast/html' import H
 
 funct Render(dict Ctx) {
     str Id = Ctx["params"].get("Id", "");
@@ -125,7 +125,7 @@ funct Render(dict Ctx) {
 | `Ctx["loading"]` | `str` | Rendered loading fallback, when present |
 | `Ctx["req"]` | `RequestProxy` | Underlying jinker request object |
 
-Navigation and response helpers (import from `framework/ctx`):
+Navigation and response helpers (import from `Flast/ctx`):
 
 | Function | Description |
 |---|---|
@@ -174,7 +174,7 @@ Return conventions:
 
 ```jinga
 # app/api/items/[Id]/route.pr
-from '../../../../framework/ctx' import Q
+from '../../../../Flast/ctx' import Q
 
 funct Get(Ctx) {
     str Id = Ctx["params"].get("Id", "?");
@@ -236,9 +236,9 @@ Tag names that are lowercase or match a known HTML tag (`Div`, `H1`, `P`, ...) g
 A `.fhx` page:
 
 ```fhx
-from '../../framework/html' import H
-from '../../framework/jsx' import _JsxTag, _JsxComp, _JsxFrag, _JsxSpread, ParaCada
-from '../../framework/tags' import Div, H1, P, Ul, Li
+from '../../Flast/html' import H
+from '../../Flast/jsx' import _JsxTag, _JsxComp, _JsxFrag, _JsxSpread, ParaCada
+from '../../Flast/tags' import Div, H1, P, Ul, Li
 from '../components' import Titulo, Cartao
 
 funct Render(dict Ctx) {
@@ -280,7 +280,7 @@ funct Cartao(dict Props) {
 
 Use them as functions (`Titulo({"texto": "Olá"})`) or in JSX (`<Titulo texto="Olá" />`).
 
-Helper functions in `framework/component.pr`:
+Helper functions in `Flast/component.pr`:
 
 | Function | Description |
 |---|---|
@@ -296,7 +296,7 @@ Helper functions in `framework/component.pr`:
 ## HTML helpers
 
 ```jinga
-from './framework/html' import H, Esc, Documento
+from './Flast/html' import H, Esc, Documento
 ```
 
 `Esc(Valor)` — escape `&`, `<`, `>`, `"`, `'`. `H` is an alias.
@@ -310,7 +310,7 @@ from './framework/html' import H, Esc, Documento
 4. **Specificity** — `Spec(seletor)` computes `id * 100 + class * 10 + tag`.
 
 ```jinga
-from '../framework/css import Estilo, Regra, Sheet, StyleTag
+from '../Flast/css import Estilo, Regra, Sheet, StyleTag
 
 funct Render(Ctx) {
     return "<div style=\"" + Estilo({"color": "tomato"}) + "\">x</div>"
@@ -320,7 +320,7 @@ funct Render(Ctx) {
 
 ## Component and tag priority table
 
-`framework/priority.pr` defines the precedence used to resolve competing components and HTML tags:
+`Flast/priority.pr` defines the precedence used to resolve competing components and HTML tags:
 
 | Name | Value | Examples |
 |---|---|---|
@@ -346,7 +346,7 @@ funct Render(Ctx) {
 `jinga tools/flast-build.pr <project>` performs:
 
 1. Transpiles `app/**/*.fhx` (and any `.pr` containing JSX) into `flast.gerado/app/**/*.pr`.
-2. Copies `framework/` into `flast.gerado/framework/`.
+2. Copies `Flast/` into `flast.gerado/Flast/`.
 3. Generates `<project>/flast.carregadores.pr` with one static import per special file and a `Carregar()` function that registers everything with the framework and sets the app directory to `flast.gerado/app`.
 
 | Option | Description |

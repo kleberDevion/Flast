@@ -198,9 +198,9 @@ funct GeraCarregadores(Proj, AppDir, Lista, UsarGerado, Contador) {
 
     list Out = [];
     Out.append("# GERADO por `jinga tools/flast-build.pr` — nao edite a mao.");
-    Out.append("from './framework/flast' import _RegistraPage, _RegistraRoute, _RegistraLayout, _RegistraLoading, _RegistraError, _RegistraNotfound, _RegistraMiddleware, _RegistraRedirect");
+    Out.append("from './Flast/flast' import _RegistraPage, _RegistraRoute, _RegistraLayout, _RegistraLoading, _RegistraError, _RegistraNotfound, _RegistraMiddleware, _RegistraRedirect");
     if UsarGerado == True {
-        Out.append("from './framework/flast' import _DefineAppDir")
+        Out.append("from './Flast/flast' import _DefineAppDir")
     }
     for each L in Imports { Out.append(L) }
     Out.append("");
@@ -218,6 +218,19 @@ funct GeraCarregadores(Proj, AppDir, Lista, UsarGerado, Contador) {
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
+
+# Pasta do Flast (a pasta `Flast/`): o repo onde mora este script.
+# O build e rodado de qualquer lugar (`jinga tools/flast-build.pr <proj>`).
+funct PastaDoFlast() {
+    str E = sys.argv[0];
+    str Abs = E;
+    if Abs.startswith("/") == False { Abs = os.cwd() + "/" + E }
+    list Partes = Abs.split("/");
+    list So = [];
+    int I = 0;
+    while I < len(Partes) - 1 { So.append(Partes[I]); I = I + 1 }
+    return CaminhoAbsoluto("/".join(So) + "/..");
+}
 
 funct CaminhoAbsoluto(P) {
     str S = P;
@@ -275,7 +288,12 @@ funct Principal() {
         list C = [0];
         CopiaTranspilando(AppDir, Gerado + "/app", "", C);
         # copia o framework para o gerado (imports relativos do app)
-        CopiarArvore(ProjAbs + "/framework", Gerado + "/framework");
+        str Origem = PastaDoFlast() + "/Flast";
+        if os.isdir(ProjAbs + "/Flast") == True { Origem = ProjAbs + "/Flast" }
+        CopiarArvore(Origem, Gerado + "/Flast");
+        # o projeto importa `./Flast/...` (flast.pr, flast.carregadores.pr): o
+        # framework tem que estar na raiz dele também, não só no gerado
+        if Origem != ProjAbs + "/Flast" { CopiarArvore(Origem, ProjAbs + "/Flast") }
         AppUsado = Gerado + "/app"
     }
 

@@ -398,7 +398,7 @@ funct HDefinition(Uri, Pos) {
 funct Handler(Msg) {
     str Metodo = str(Msg.get("method", ""));
     dict Params = {};
-    if Msg.has("params") { Params = Msg["params"] }
+    if Msg.has("params") and Msg["params"] != Null { Params = Msg["params"] }
     if Metodo == "initialize" { return HInitialize(Params) }
     if Metodo == "shutdown" { return Null }
     if Metodo == "exit" { sys.exit(0); return Null }

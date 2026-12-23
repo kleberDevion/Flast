@@ -3,3 +3,8 @@ examples/basic/flast.gerado/
 flast.gerado/
 __pycache__/
 *.pyc
+examples/basic/Flast/
+
+# Extensão VS Code: node_modules e VSIX são gerados pelo build.sh
+integration/vscode/node_modules/
+integration/vscode/*.vsix
