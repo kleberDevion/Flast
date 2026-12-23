@@ -1,4 +1,0 @@
-funct Render(Ctx) {
-    Ctx["title"] = "Admin";
-    return "<h1>Painel Admin</h1>"
-}

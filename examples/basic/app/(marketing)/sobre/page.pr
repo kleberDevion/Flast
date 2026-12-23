@@ -1,4 +1,0 @@
-funct Render(Ctx) {
-    Ctx["title"] = "Sobre";
-    return "<h1>Sobre o Flast</h1>"
-}

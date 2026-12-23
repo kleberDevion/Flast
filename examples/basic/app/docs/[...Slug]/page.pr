@@ -1,6 +1,0 @@
-from '../../../framework/html' import H
-funct Render(Ctx) {
-    str Slug = Ctx["params"].get("Slug", "");
-    Ctx["title"] = "Docs " + Slug;
-    return "<h1>Docs: " + H(Slug) + "</h1>"
-}
