@@ -1,0 +1,73 @@
+# Flast — Tags (uma funct por tag HTML, o "JSX" em sintaxe Jinga)
+#
+#   Div({"class": "x"}, H1("Ola"), P("texto"))
+#
+# Cada tag aceita opcionalmente um dict de props como PRIMEIRO argumento;
+# o resto sao filhos (qualquer tipo: str, numero, lista, Null, outra tag).
+# Ver framework/jsx.pr (`Filhos` achata tudo).
+from './jsx' import Tag as _Fl_Tag
+
+funct Div(Props, Filho) { return _Fl_Tag("div", Props, Filho) }
+funct Span(Props, Filho) { return _Fl_Tag("span", Props, Filho) }
+funct P(Props, Filho) { return _Fl_Tag("p", Props, Filho) }
+funct H1(Props, Filho) { return _Fl_Tag("h1", Props, Filho) }
+funct H2(Props, Filho) { return _Fl_Tag("h2", Props, Filho) }
+funct H3(Props, Filho) { return _Fl_Tag("h3", Props, Filho) }
+funct H4(Props, Filho) { return _Fl_Tag("h4", Props, Filho) }
+funct H5(Props, Filho) { return _Fl_Tag("h5", Props, Filho) }
+funct H6(Props, Filho) { return _Fl_Tag("h6", Props, Filho) }
+funct A(Props, Filho) { return _Fl_Tag("a", Props, Filho) }
+funct Header(Props, Filho) { return _Fl_Tag("header", Props, Filho) }
+funct Nav(Props, Filho) { return _Fl_Tag("nav", Props, Filho) }
+funct Main(Props, Filho) { return _Fl_Tag("main", Props, Filho) }
+funct Footer(Props, Filho) { return _Fl_Tag("footer", Props, Filho) }
+funct Section(Props, Filho) { return _Fl_Tag("section", Props, Filho) }
+funct Article(Props, Filho) { return _Fl_Tag("article", Props, Filho) }
+funct Aside(Props, Filho) { return _Fl_Tag("aside", Props, Filho) }
+funct Ul(Props, Filho) { return _Fl_Tag("ul", Props, Filho) }
+funct Ol(Props, Filho) { return _Fl_Tag("ol", Props, Filho) }
+funct Li(Props, Filho) { return _Fl_Tag("li", Props, Filho) }
+funct Table(Props, Filho) { return _Fl_Tag("table", Props, Filho) }
+funct Thead(Props, Filho) { return _Fl_Tag("thead", Props, Filho) }
+funct Tbody(Props, Filho) { return _Fl_Tag("tbody", Props, Filho) }
+funct Tr(Props, Filho) { return _Fl_Tag("tr", Props, Filho) }
+funct Th(Props, Filho) { return _Fl_Tag("th", Props, Filho) }
+funct Td(Props, Filho) { return _Fl_Tag("td", Props, Filho) }
+funct Form(Props, Filho) { return _Fl_Tag("form", Props, Filho) }
+funct Label(Props, Filho) { return _Fl_Tag("label", Props, Filho) }
+funct Input(Props, Filho) { return _Fl_Tag("input", Props, Filho) }
+funct Button(Props, Filho) { return _Fl_Tag("button", Props, Filho) }
+funct Select(Props, Filho) { return _Fl_Tag("select", Props, Filho) }
+funct Textarea(Props, Filho) { return _Fl_Tag("textarea", Props, Filho) }
+funct Option(Props, Filho) { return _Fl_Tag("option", Props, Filho) }
+funct Img(Props, Filho) { return _Fl_Tag("img", Props, Filho) }
+funct Br(Props, Filho) { return _Fl_Tag("br", Props, Filho) }
+funct Hr(Props, Filho) { return _Fl_Tag("hr", Props, Filho) }
+funct Strong(Props, Filho) { return _Fl_Tag("strong", Props, Filho) }
+funct Em(Props, Filho) { return _Fl_Tag("em", Props, Filho) }
+funct B(Props, Filho) { return _Fl_Tag("b", Props, Filho) }
+funct I(Props, Filho) { return _Fl_Tag("i", Props, Filho) }
+funct Code(Props, Filho) { return _Fl_Tag("code", Props, Filho) }
+funct Pre(Props, Filho) { return _Fl_Tag("pre", Props, Filho) }
+funct Small(Props, Filho) { return _Fl_Tag("small", Props, Filho) }
+funct Mark(Props, Filho) { return _Fl_Tag("mark", Props, Filho) }
+funct Figure(Props, Filho) { return _Fl_Tag("figure", Props, Filho) }
+funct Figcaption(Props, Filho) { return _Fl_Tag("figcaption", Props, Filho) }
+funct Video(Props, Filho) { return _Fl_Tag("video", Props, Filho) }
+funct Audio(Props, Filho) { return _Fl_Tag("audio", Props, Filho) }
+funct Canvas(Props, Filho) { return _Fl_Tag("canvas", Props, Filho) }
+funct Iframe(Props, Filho) { return _Fl_Tag("iframe", Props, Filho) }
+funct Blockquote(Props, Filho) { return _Fl_Tag("blockquote", Props, Filho) }
+funct Dl(Props, Filho) { return _Fl_Tag("dl", Props, Filho) }
+funct Dt(Props, Filho) { return _Fl_Tag("dt", Props, Filho) }
+funct Dd(Props, Filho) { return _Fl_Tag("dd", Props, Filho) }
+funct Details(Props, Filho) { return _Fl_Tag("details", Props, Filho) }
+funct Summary(Props, Filho) { return _Fl_Tag("summary", Props, Filho) }
+funct Dialog(Props, Filho) { return _Fl_Tag("dialog", Props, Filho) }
+funct Fieldset(Props, Filho) { return _Fl_Tag("fieldset", Props, Filho) }
+funct Legend(Props, Filho) { return _Fl_Tag("legend", Props, Filho) }
+funct Form(Props, Filho) { return _Fl_Tag("form", Props, Filho) }
+
+# Tags com 2 argumentos: Props e um filho.
+# Para varios filhos, passe uma lista: Div({{...}}, [H1("x"), P("y")])
+# ou use Tag("div", {{...}}, [filhos...]) / Componente.

@@ -1,0 +1,7 @@
+# Layout raiz — recebe Ctx e devolve o HTML em volta de Ctx["children"]
+funct Render(Ctx) {
+    Ctx["title"] = "Flast — " + Ctx.get("title", "App");
+    return f"""<header><nav><a href="/">Home</a> | <a href="/users/1">User 1</a> | <a href="/sobre">Sobre</a> | <a href="/docs/a/b">Docs</a> | <a href="/api/hello">API</a></nav></header>
+<main>{Ctx["children"]}</main>
+<footer>Flast framework</footer>"""
+}

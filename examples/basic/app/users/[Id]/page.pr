@@ -1,0 +1,6 @@
+from '../../../framework/html' import H
+funct Render(Ctx) {
+    str Id = Ctx["params"].get("Id", "?");
+    Ctx["title"] = "Usuario " + Id;
+    return "<h1>Usuario " + H(Id) + "</h1><p>query q=" + H(Ctx["query"].get("q", "")) + "</p>"
+}

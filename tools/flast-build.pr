@@ -1,0 +1,291 @@
+# Flast — Build (`jinga tools/flast-build.pr <projeto>`)
+#
+# Gera <projeto>/flast.carregadores.pr (um import por arquivo especial de
+# app/ — o import da Jinga e estatico e so de nivel de modulo) e transpila
+# os arquivos .fhx (JSX) para flast.gerado/app/**/*.pr.
+#
+# Uso:
+#   jinga tools/flast-build.pr examples/basic           # build
+#   jinga tools/flast-build.pr examples/basic --routes  # so lista
+#   jinga tools/flast-build.pr examples/basic --sem-jsx # sem transpilar
+
+import os
+import sys
+import regex
+
+from './flast-jsx' import Transpilar
+
+# ---------------------------------------------------------------------------
+# Classificacao de arquivos especiais
+# ---------------------------------------------------------------------------
+
+funct TipoDe(Nome) {
+    if Nome == "page.pr" or Nome == "page.fhx" { return "page" }
+    if Nome == "layout.pr" or Nome == "layout.fhx" { return "layout" }
+    if Nome == "loading.pr" or Nome == "loading.fhx" { return "loading" }
+    if Nome == "error.pr" or Nome == "error.fhx" { return "error" }
+    if Nome == "not-found.pr" or Nome == "not-found.fhx" { return "notfound" }
+    if Nome == "middleware.pr" or Nome == "middleware.fhx" { return "middleware" }
+    if Nome == "route.pr" or Nome == "route.fhx" { return "route" }
+    if Nome.startswith("route.") and Nome.endswith(".pr") { return "redirect" }
+    if Nome.startswith("route.") and Nome.endswith(".fhx") { return "redirect" }
+    return ""
+}
+
+# Ordena nomes de arquivos (para saida deterministica)
+funct ComparaNome(A, B) {
+    if A < B { return -1 }
+    if A > B { return 1 }
+    return 0
+}
+
+# Coleta recursivamente: lista de [tipo, caminho_absoluto]
+funct Coletar(DirAbs, Lista) {
+    list Itens = os.ls(DirAbs);
+    list Nomes = [];
+    for each It in Itens {
+        if It["type"] == "dir" {
+            str N = It["name"];
+            if N.startswith("_") { continue }
+            Coletar(DirAbs + "/" + N, Lista);
+            continue
+        }
+        Nomes.append(It["name"])
+    }
+    # insertion sort (sorted() nao aceita key)
+    int A = 1;
+    while A < len(Nomes) {
+        str Atual = Nomes[A];
+        int B = A - 1;
+        while B >= 0 and Nomes[B] > Atual {
+            Nomes[B + 1] = Nomes[B];
+            B = B - 1
+        }
+        Nomes[B + 1] = Atual;
+        A = A + 1
+    }
+    for each N in Nomes {
+        str T = TipoDe(N);
+        if T != "" { Lista.append([T, DirAbs + "/" + N]) }
+    }
+    return Lista
+}
+
+# ---------------------------------------------------------------------------
+# Caminhos
+# ---------------------------------------------------------------------------
+
+funct RelativoDe(Arq, Base) {
+    # Arq comeca com Base + "/" -> devolve "./" + o resto
+    str R = Arq;
+    if Base != "" and Arq.startswith(Base) {
+        R = Arq[len(Base):]
+    }
+    if R.startswith("/") { R = R[1:] }
+    return "./" + R
+}
+
+funct CopiarArvore(Src, Dest) {
+    if os.isdir(Dest) == False { os.mkdir(Dest, True) }
+    list Itens = os.ls(Src);
+    for each It in Itens {
+        str Nome = It["name"];
+        if It["type"] == "dir" {
+            if Nome == "__pycache__" { continue }
+            CopiarArvore(Src + "/" + Nome, Dest + "/" + Nome);
+            continue
+        }
+        os.copy(Src + "/" + Nome, Dest + "/" + Nome)
+    }
+    return True
+}
+
+# ---------------------------------------------------------------------------
+# Transpilacao (app/**/*.fhx e .pr -> flast.gerado/app/**/*.pr)
+# ---------------------------------------------------------------------------
+
+funct CopiaTranspilando(SrcDir, DestDir, Rel, Contador) {
+    if os.isdir(DestDir) == False { os.mkdir(DestDir, True) }
+    list Itens = os.ls(SrcDir);
+    for each It in Itens {
+        str Nome = It["name"];
+        if It["type"] == "dir" {
+            if Nome.startswith("_") { continue }
+            str SubRel = Nome;
+            if Rel != "" { SubRel = Rel + "/" + Nome }
+            CopiaTranspilando(SrcDir + "/" + Nome, DestDir + "/" + Nome, SubRel, Contador);
+            continue
+        }
+        str DestArq = DestDir + "/" + Nome;
+        if Nome.endswith(".fhx") {
+            str Src = os.readFile(SrcDir + "/" + Nome);
+            list R = Transpilar(Src);
+            str DestPr = DestDir + "/" + Nome[0:len(Nome) - 4] + ".pr";
+            os.writeFile(DestPr, R[0]);
+            Contador[0] = Contador[0] + 1;
+            continue
+        }
+        if Nome.endswith(".pr") {
+            str Src = os.readFile(SrcDir + "/" + Nome);
+            list R = Transpilar(Src);
+            if R[1] == True { Contador[0] = Contador[0] + 1 }
+            os.writeFile(DestArq, R[0]);
+            continue
+        }
+    }
+    return Contador[0]
+}
+
+# ---------------------------------------------------------------------------
+# Carregadores
+# ---------------------------------------------------------------------------
+
+# Le os verbos exportados (`funct Get(...)` etc.) de um route.pr
+list VerbosPossiveis = ["Get", "Post", "Put", "Patch", "Delete"]
+
+# `^funct Get(` / `^funct Get (` (com ou sem espaco antes do parentese)
+funct TemFunct(Src, Nome) {
+    return regex.search(r"(?m)^\s*funct\s+" + Nome + r"\s*\(", Src) == True
+}
+
+funct GeraCarregadores(Proj, AppDir, Lista, UsarGerado, Contador) {
+    list Imports = [];
+    list Registros = [];
+    int I = 0;
+    for each Par in Lista {
+        str Kind = Par[0];
+        str Full = Par[1];
+        str Rel = RelativoDe(Full, Proj);
+        if Kind == "page" or Kind == "layout" or Kind == "loading" or Kind == "error" or Kind == "notfound" {
+            str Alias = "R_" + str(I);
+            Imports.append("from '" + Rel + "' import Render as " + Alias);
+            str Funcao = "_RegistraPage";
+            if Kind == "layout" { Funcao = "_RegistraLayout" }
+            elif Kind == "loading" { Funcao = "_RegistraLoading" }
+            elif Kind == "error" { Funcao = "_RegistraError" }
+            elif Kind == "notfound" { Funcao = "_RegistraNotfound" }
+            Registros.append("    " + Funcao + "(\"" + Full + "\", " + Alias + ")")
+        }
+        elif Kind == "middleware" {
+            str AliasH = "H_" + str(I);
+            str AliasF = "F_" + str(I);
+            Imports.append("from '" + Rel + "' import Handle as " + AliasH + ", Filtro as " + AliasF);
+            Registros.append("    _RegistraMiddleware(\"" + Full + "\", " + AliasH + ", " + AliasF + ")")
+        }
+        elif Kind == "route" {
+            str Src = os.readFile(Full);
+            list Imps = [];
+            list Mapa = [];
+            for each V in VerbosPossiveis {
+                if TemFunct(Src, V) == True {
+                    str Alias = "V_" + str(I) + "_" + V;
+                    Imps.append(V + " as " + Alias);
+                    Mapa.append("\"" + V.lower() + "\": " + Alias)
+                }
+            }
+            if len(Imps) > 0 {
+                Imports.append("from '" + Rel + "' import " + ", ".join(Imps))
+            }
+            Registros.append("    _RegistraRoute(\"" + Full + "\", {" + ", ".join(Mapa) + "})")
+        }
+        elif Kind == "redirect" {
+            str Alias = "D_" + str(I);
+            Imports.append("from '" + Rel + "' import Destino as " + Alias);
+            Registros.append("    _RegistraRedirect(\"" + Full + "\", " + Alias + ")")
+        }
+        I = I + 1
+    }
+
+    list Out = [];
+    Out.append("# GERADO por `jinga tools/flast-build.pr` — nao edite a mao.");
+    Out.append("from './framework/flast' import _RegistraPage, _RegistraRoute, _RegistraLayout, _RegistraLoading, _RegistraError, _RegistraNotfound, _RegistraMiddleware, _RegistraRedirect");
+    if UsarGerado == True {
+        Out.append("from './framework/flast' import _DefineAppDir")
+    }
+    for each L in Imports { Out.append(L) }
+    Out.append("");
+    Out.append("funct Carregar() {");
+    if UsarGerado == True {
+        Out.append("    _DefineAppDir(\"" + AppDir + "\")")
+    }
+    for each R in Registros { Out.append(R) }
+    Out.append("}");
+    Out.append("");
+    os.writeFile(Proj + "/flast.carregadores.pr", "\n".join(Out));
+    return len(Lista)
+}
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+funct CaminhoAbsoluto(P) {
+    str S = P;
+    if S.startswith("/") == False { S = os.cwd() + "/" + S }
+    # normaliza "a/./b" e "a/b/.."
+    list Partes = [];
+    for each X in S.split("/") {
+        if X == "" or X == "." { continue }
+        if X == ".." {
+            if len(Partes) > 0 { Partes.remove(Partes[len(Partes) - 1]) }
+            continue
+        }
+        Partes.append(X)
+    }
+    return "/" + "/".join(Partes)
+}
+
+funct Principal() {
+    list Args = sys.argv;
+    str Proj = ".";
+    bool SoRotas = False;
+    bool SemJsx = False;
+    int I = 1;
+    while I < len(Args) {
+        str A = Args[I];
+        if A == "--routes" { SoRotas = True }
+        elif A == "--sem-jsx" { SemJsx = True }
+        elif A.startswith("-") == False { Proj = A }
+        I = I + 1
+    }
+    str ProjAbs = CaminhoAbsoluto(Proj);
+    str AppDir = ProjAbs + "/app";
+    if os.isdir(AppDir) == False {
+        post("flast: nao achei `app/` em " + ProjAbs);
+        return Null
+    }
+
+    if SoRotas == True {
+        list L = [];
+        Coletar(AppDir, L);
+        for each Par in L {
+            post(Par[0] + "  " + RelativoDe(Par[1], ProjAbs))
+        }
+        return Null
+    }
+
+    bool UsarGerado = True;
+    str AppUsado = AppDir;
+    if SemJsx == True { UsarGerado = False }
+
+    if UsarGerado == True {
+        str Gerado = ProjAbs + "/flast.gerado";
+        if os.exists(Gerado) == True { os.rmdir(Gerado, True) }
+        os.mkdir(Gerado, True);
+        list C = [0];
+        CopiaTranspilando(AppDir, Gerado + "/app", "", C);
+        # copia o framework para o gerado (imports relativos do app)
+        CopiarArvore(ProjAbs + "/framework", Gerado + "/framework");
+        AppUsado = Gerado + "/app"
+    }
+
+    list Lista = [];
+    Coletar(AppUsado, Lista);
+    int N = GeraCarregadores(ProjAbs, AppUsado, Lista, UsarGerado, [0]);
+    post("flast: " + str(N) + " arquivo(s) registrados em " + ProjAbs + "/flast.carregadores.pr");
+    return Null
+}
+
+if __name__ == "main" {
+    Principal()
+}

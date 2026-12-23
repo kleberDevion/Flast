@@ -1,0 +1,9 @@
+# Middleware do segmento /admin: exige cookie "session"
+Filtro = "/admin";
+
+funct Handle(Ctx) {
+    if Ctx["cookies"].has("session") == False {
+        return {"redirect": "/login", "status": 307}
+    }
+    return Null
+}

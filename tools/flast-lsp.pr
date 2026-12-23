@@ -1,0 +1,463 @@
+# Flast — LSP para .fhx (Language Server Protocol, JSON-RPC sobre stdio)
+#
+# Uso: o editor inicia `jinga tools/flast-lsp.pr` e fala LSP por stdin/stdout.
+# Suporta: initialize, shutdown, exit, didOpen/didChange/didClose,
+# completion, hover, diagnostics (tag JSX nao fechada), documentSymbol,
+# definition.
+#
+# IMPORTANTE: nada de post()/print aqui — o stdout e o canal do protocolo.
+# Logs vao para sys.stderr.
+
+import sys
+import os
+import json
+
+import regex
+from './flast-jsx' import Transpilar
+from './flast-jsx' import LerElemento
+from './flast-jsx' import InicioJsx
+
+# ---------------------------------------------------------------------------
+# Estado
+# ---------------------------------------------------------------------------
+
+dict Docs = {};      # uri -> texto
+str Raiz = "";
+
+list TagsHtml = ["div", "span", "p", "h1", "h2", "h3", "h4", "h5", "h6", "a",
+"header", "nav", "main", "footer", "section", "article", "aside", "ul", "ol", "li",
+"table", "tbody", "tr", "th", "td", "form", "label", "input", "button", "select",
+"textarea", "img", "br", "hr", "strong", "em", "b", "i", "code", "pre", "small"]
+
+list AttrsComuns = ["class", "className", "id", "style", "href", "src", "alt", "title",
+"type", "name", "value", "placeholder", "disabled", "checked", "for",
+"data-", "aria-", "key", "children"]
+
+dict DocTag = {
+    "div": "Container generico (priority 8: tag-generic)",
+    "span": "Texto inline (priority 7: tag-inline)",
+    "a": "Link (priority 7: tag-inline); use href",
+    "p": "Paragrafo (priority 6: tag-semantic)",
+    "h1": "Titulo principal (priority 6: tag-semantic)",
+    "ul": "Lista nao ordenada (priority 6)",
+    "li": "Item de lista (priority 6)",
+    "img": "Imagem (void: sem fechamento)",
+    "br": "Quebra de linha (void)",
+    "input": "Campo de entrada (void)"
+}
+
+# ---------------------------------------------------------------------------
+# JSON-RPC sobre stdio
+# ---------------------------------------------------------------------------
+
+funct LerMensagem() {
+    dict Headers = {};
+    int N = 0;
+    bool Primeira = True;
+    int Vazias = 0;
+    while True {
+        str Linha = "";
+        try { Linha = sys.stdin.readline() } catch (Exception E) { return Null }
+        if Linha == Null { return Null }
+        if Linha == "" {
+            # readline() devolve "" tanto para linha vazia quanto para EOF.
+            if Primeira == True { return Null }   # EOF antes de qualquer header
+            Vazias = Vazias + 1;
+            # linha vazia separadora (1a) depois dos headers -> le corpo
+            if N > 0 { break }
+            if Vazias >= 2 { return Null }        # EOF
+            continue
+        }
+        Primeira = False;
+        str T = Linha.strip();
+        if T == "" {
+            if N > 0 { break }
+            continue
+        }
+        int P = T.find(":");
+        if P >= 0 {
+            str K = T[0:P].strip().lower();
+            str V = T[P + 1:].strip();
+            Headers[K] = V;
+            if K == "content-length" { N = int(V) }
+        }
+    }
+    if N <= 0 { return Null }
+    str Corpo = "";
+    try { Corpo = sys.stdin.read(N) } catch (Exception E) { return Null }
+    if Corpo == Null or Corpo == "" { return Null }
+    dict Msg = {};
+    try { Msg = json.parse(Corpo) } catch (Exception E) { return Null }
+    return Msg
+}
+
+funct Enviar(dict Msg) {
+    str Dados = json.stringify(Msg);
+    str Cab = "Content-Length: " + str(len(Dados)) + "\r\n\r\n";
+    sys.stdout.write(Cab + Dados);
+    sys.stdout.flush();
+    return Null
+}
+
+# ---------------------------------------------------------------------------
+# Descoberta de arquivos/componentes do projeto
+# ---------------------------------------------------------------------------
+
+funct AcharRaiz(Uri) {
+    str P = Uri;
+    P = P.replace("file://", "");
+    str D = P;
+    int B = D.rfind("/");
+    if B >= 0 { D = D[0:B] }
+    while D != "" and D != "/" {
+        if os.isdir(D + "/app") == True or os.isfile(D + "/main.pr") == True { return D }
+        int B2 = D.rfind("/");
+        if B2 <= 0 { break }
+        D = D[0:B2]
+    }
+    if Raiz != "" { return Raiz }
+    return os.cwd()
+}
+
+funct TemFunctPorNome(Src, Nome) {
+    if Src.find("funct " + Nome + "(") >= 0 { return True }
+    if Src.find("funct " + Nome + " (") >= 0 { return True }
+    return False
+}
+
+# Coleta os `funct NomeMaiusculo(...)` em .pr/.fhx do projeto -> {nome: [arquivo, linha]}
+# Re: funct NomeMaiusculo(params) em uma linha
+R_FUNCT = regex.compile(r"(?m)^\s*funct\s+([A-Z][\w.]*)\s*\(([^)]*)\)");
+
+funct ColetarComponentes(Dir, dict Mapa) {
+    if os.isdir(Dir) == False { return Mapa }
+    list Itens = os.ls(Dir);
+    for each It in Itens {
+        str Nome = It["name"];
+        if Nome == ".git" or Nome == "flast.gerado" or Nome == "__pycache__" { continue }
+        if It["type"] == "dir" {
+            ColetarComponentes(Dir + "/" + Nome, Mapa);
+            continue
+        }
+        if Nome.endswith(".pr") == False and Nome.endswith(".fhx") == False { continue }
+        str Arq = Dir + "/" + Nome;
+        str Src = "";
+        try { Src = os.readFile(Arq) } catch (Exception E) { continue }
+        list Linhas = Src.split("\n");
+        int L = 0;
+        while L < len(Linhas) {
+            str T = Linhas[L];
+            bool Achou = R_FUNCT.search(T);
+            if Achou == True {
+                list M = R_FUNCT.findall(T);
+                if len(M) > 0 {
+                    G = M[0];
+                    str Fn = G[0];
+                    if len(Fn) > 0 and Mapa.has(Fn) == False {
+                        Mapa[Fn] = [Arq, L, T.strip()]
+                    }
+                }
+            }
+            L = L + 1
+        }
+    }
+    return Mapa
+}
+
+# ---------------------------------------------------------------------------
+# Diagnostics: tag JSX nao fechada / fechamento errado
+# ---------------------------------------------------------------------------
+
+funct Diagnosticos(Src) {
+    list Diags = [];
+    int I = 0;
+    int N = len(Src);
+    while I < N {
+        str C = Src[I];
+        if C == "\"" or C == "'" {
+            str Q = C;
+            I = I + 1;
+            while I < N and Src[I] != Q {
+                if Src[I] == "\\" { I = I + 1 }
+                I = I + 1
+            }
+            I = I + 1;
+            continue
+        }
+        if C == "<" and InicioJsx(Src, I) == True {
+            dict Est = {"s": Src, "i": I, "erro": ""};
+            LerElemento(Est);
+            if Est["erro"] != "" {
+                # linha do erro
+                int Linha = 0;
+                int K = 0;
+                while K < I {
+                    if Src[K] == "\n" { Linha = Linha + 1 }
+                    K = K + 1
+                }
+                dict Diag = {
+                    "range": {
+                        "start": {"line": Linha, "character": 0},
+                        "end": {"line": Linha, "character": 1}
+                    },
+                    "severity": 1,
+                    "source": "flast-lsp",
+                    "message": Est["erro"]
+                };
+                Diags.append(Diag);
+                I = I + 1;
+                continue
+            }
+            I = Est["i"];
+            continue
+        }
+        I = I + 1
+    }
+    return Diags
+}
+
+funct PublicarDiags(Uri) {
+    str Texto = "";
+    if Docs.has(Uri) { Texto = Docs[Uri] }
+    dict Params = {"uri": Uri, "diagnostics": Diagnosticos(Texto)};
+    dict Msg = {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": Params};
+    Enviar(Msg);
+    return Null
+}
+
+# ---------------------------------------------------------------------------
+# Posicao -> offset
+# ---------------------------------------------------------------------------
+
+funct OffsetDe(Texto, int Linha, int Char) {
+    list Linhas = Texto.split("\n");
+    int Off = 0;
+    int I = 0;
+    while I < Linha and I < len(Linhas) {
+        Off = Off + len(Linhas[I]) + 1;
+        I = I + 1
+    }
+    Off = Off + Char;
+    if Off > len(Texto) { Off = len(Texto) }
+    return Off
+}
+
+# Palavra sob o offset
+funct PalavraEm(Texto, Off) {
+    int Ini = Off;
+    while Ini > 0 {
+        str C = Texto[Ini - 1];
+        if EhIdent(C) or C == "-" or C == "." { Ini = Ini - 1 } else { break }
+    }
+    int Fim = Off;
+    while Fim < len(Texto) {
+        str C2 = Texto[Fim];
+        if EhIdent(C2) or C2 == "-" or C2 == "." { Fim = Fim + 1 } else { break }
+    }
+    return Texto[Ini:Fim]
+}
+
+funct EhIdent(Ch) {
+    if Ch == "_" { return True }
+    str C = Ch.lower();
+    if C >= "a" and C <= "z" { return True }
+    if Ch >= "0" and Ch <= "9" { return True }
+    return False
+}
+
+# ---------------------------------------------------------------------------
+# Handlers LSP
+# ---------------------------------------------------------------------------
+
+funct HInitialize(Params) {
+    if Params.has("rootUri") {
+        str R = Params["rootUri"];
+        Raiz = R.replace("file://", "")
+    }
+    elif Params.has("rootPath") {
+        Raiz = str(Params["rootPath"])
+    }
+    dict Caps = {
+        "textDocumentSync": 1,
+        "completionProvider": {"triggerCharacters": ["<", " ", "{"]},
+        "hoverProvider": True,
+        "documentSymbolProvider": True,
+        "definitionProvider": True
+    };
+    dict Info = {"name": "flast-lsp", "version": "0.1.0"};
+    return {"capabilities": Caps, "serverInfo": Info}
+}
+
+funct HCompletion(Uri, Pos) {
+    str Texto = "";
+    if Docs.has(Uri) { Texto = Docs[Uri] }
+    int Off = OffsetDe(Texto, int(Pos["line"]), int(Pos["character"]));
+    str Antes = Texto[0:Off];
+    list Itens = [];
+    # dentro de atributos? (ultimo '<' nao fechado)
+    int UltAbre = Antes.rfind("<");
+    int UltFecha = Antes.rfind(">");
+    bool EmAtrib = UltAbre > UltFecha;
+    if EmAtrib == True {
+        for each A in AttrsComuns {
+            Itens.append({"label": A, "kind": 5, "detail": "atributo"})
+        }
+    } else {
+        for each T in TagsHtml {
+            str Cap = T[0:1].upper() + T[1:];
+            Itens.append({"label": Cap, "kind": 7, "detail": "tag html <" + T + ">"})
+        }
+        str Rz = AcharRaiz(Uri);
+        dict Comps = {};
+        ColetarComponentes(Rz, Comps);
+        for each Nome in Comps.keys() {
+            list Info = Comps[Nome];
+            Itens.append({"label": Nome, "kind": 3, "detail": Info[2], "documentation": Info[0]})
+        }
+    }
+    return {"isIncomplete": False, "items": Itens}
+}
+
+funct HHover(Uri, Pos) {
+    str Texto = "";
+    if Docs.has(Uri) { Texto = Docs[Uri] }
+    int Off = OffsetDe(Texto, int(Pos["line"]), int(Pos["character"]));
+    str Palavra = PalavraEm(Texto, Off);
+    if Palavra == "" { return Null }
+    str Rz = AcharRaiz(Uri);
+    dict Comps = {};
+    ColetarComponentes(Rz, Comps);
+    if Comps.has(Palavra) {
+        list Info = Comps[Palavra];
+        str Md = "**componente** `" + Palavra + "`\n\n```jinga\n" + Info[2] + "\n```\n\n" + Info[0];
+        return {"contents": {"kind": "markdown", "value": Md}}
+    }
+    str Low = Palavra.lower();
+    if DocTag.has(Low) {
+        return {"contents": {"kind": "markdown", "value": DocTag[Low]}}
+    }
+    for each A in AttrsComuns {
+        if Palavra == A { return {"contents": {"kind": "markdown", "value": "atributo `" + Palavra + "`"}} }
+    }
+    return Null
+}
+
+funct HSymbols(Uri) {
+    str Texto = "";
+    if Docs.has(Uri) { Texto = Docs[Uri] }
+    list Linhas = Texto.split("\n");
+    list Syms = [];
+    int L = 0;
+    while L < len(Linhas) {
+        str T = Linhas[L].strip();
+        if T.startswith("funct ") {
+            int Par = T.find("(");
+            if Par > 0 {
+                str Nome = T[6:Par].strip();
+                str Params = T[Par + 1:];
+                int Fecha = Params.find(")");
+                if Fecha >= 0 { Params = Params[0:Fecha] }
+                dict Sym = {
+                    "name": Nome,
+                    "kind": 12,
+                    "detail": Params,
+                    "range": {"start": {"line": L, "character": 0}, "end": {"line": L, "character": len(T)}},
+                    "selectionRange": {"start": {"line": L, "character": 6}, "end": {"line": L, "character": 6 + len(Nome)}}
+                };
+                Syms.append(Sym)
+            }
+        }
+        L = L + 1
+    }
+    return Syms
+}
+
+funct HDefinition(Uri, Pos) {
+    str Texto = "";
+    if Docs.has(Uri) { Texto = Docs[Uri] }
+    int Off = OffsetDe(Texto, int(Pos["line"]), int(Pos["character"]));
+    str Palavra = PalavraEm(Texto, Off);
+    if Palavra == "" { return Null }
+    str Rz = AcharRaiz(Uri);
+    dict Comps = {};
+    ColetarComponentes(Rz, Comps);
+    if Comps.has(Palavra) == False { return Null }
+    list Info = Comps[Palavra];
+    str Arq = Info[0];
+    int Linha = int(Info[1]);
+    return {
+        "uri": "file://" + Arq,
+        "range": {"start": {"line": Linha, "character": 0}, "end": {"line": Linha, "character": len(Info[2])}}
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Loop
+# ---------------------------------------------------------------------------
+
+funct Handler(Msg) {
+    str Metodo = str(Msg.get("method", ""));
+    dict Params = {};
+    if Msg.has("params") { Params = Msg["params"] }
+    if Metodo == "initialize" { return HInitialize(Params) }
+    if Metodo == "shutdown" { return Null }
+    if Metodo == "exit" { sys.exit(0); return Null }
+    if Metodo == "textDocument/didOpen" {
+        str Uri = Params["textDocument"]["uri"];
+        Docs[Uri] = Params["textDocument"]["text"];
+        PublicarDiags(Uri);
+        return Null
+    }
+    if Metodo == "textDocument/didChange" {
+        str Uri2 = Params["textDocument"]["uri"];
+        list Changes = Params.get("contentChanges", []);
+        if len(Changes) > 0 { Docs[Uri2] = Changes[0]["text"] }
+        PublicarDiags(Uri2);
+        return Null
+    }
+    if Metodo == "textDocument/didClose" {
+        str Uri3 = Params["textDocument"]["uri"];
+        Docs[Uri3] = Null;
+        dict No = {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": Uri3, "diagnostics": []}};
+        Enviar(No);
+        return Null
+    }
+    if Metodo == "textDocument/completion" {
+        return HCompletion(Params["textDocument"]["uri"], Params["position"])
+    }
+    if Metodo == "textDocument/hover" {
+        return HHover(Params["textDocument"]["uri"], Params["position"])
+    }
+    if Metodo == "textDocument/documentSymbol" {
+        return HSymbols(Params["textDocument"]["uri"])
+    }
+    if Metodo == "textDocument/definition" {
+        return HDefinition(Params["textDocument"]["uri"], Params["position"])
+    }
+    return Null
+}
+
+funct Loop() {
+    while True {
+        dict Msg = LerMensagem();
+        if Msg == Null { break }
+        bool TemId = Msg.has("id");
+        if TemId == True {
+            Res = Null;
+            try { Res = Handler(Msg) } catch (Exception E) {
+                dict Err = {"jsonrpc": "2.0", "id": Msg["id"], "error": {"code": -32603, "message": str(E)}};
+                Enviar(Err);
+                continue
+            }
+            dict Resp = {"jsonrpc": "2.0", "id": Msg["id"], "result": Res};
+            Enviar(Resp);
+            continue
+        }
+        try { Handler(Msg) } catch (Exception E2) { }
+    }
+    return Null
+}
+
+if __name__ == "main" {
+    Loop()
+}

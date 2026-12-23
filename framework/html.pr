@@ -1,0 +1,75 @@
+# Flast — Html
+#
+# Utilidades de HTML para as paginas:
+#   H(Valor)       -> escapa o valor para interpolar com seguranca
+#   Esc(Texto)     -> igual a H
+#   Documento(Ctx, Corpo) -> monta <!DOCTYPE html>... com head/titulo/CSS/JS
+#
+# As paginas devolvem uma string (o HTML).  O Flast passa essa string para
+# a cadeia de layouts (cada layout recebe `Ctx["children"]`) e depois para
+# `Documento`, que gere o <head> a partir de `Ctx["title"]`,
+# `Ctx["description"]`, `Ctx["style"]` (lista de URLs CSS) e
+# `Ctx["script"]` (lista de URLs JS).
+
+funct Esc(Object Texto) {
+    str T = str(Texto);
+    T = T.replace("&", "&amp;");
+    T = T.replace("<", "&lt;");
+    T = T.replace(">", "&gt;");
+    T = T.replace("\"", "&quot;");
+    T = T.replace("'", "&#39;");
+    return T
+}
+
+# Atalho de leitura: dentro de uma f-string, escreva `{H(Valor)}`.
+funct H(Object Valor) {
+    return Esc(Valor)
+}
+
+funct Doctype() {
+    return "<!DOCTYPE html>"
+}
+
+funct HeadHtml(Object Titulo, Object Descricao, Object Estilos, Object Scripts) {
+    str S = "<head>\n";
+    S = S + "  <meta charset=\"utf-8\">\n";
+    S = S + "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n";
+    S = S + "  <title>" + Esc(Titulo) + "</title>\n";
+    if Descricao != "" { S = S + "  <meta name=\"description\" content=\"" + Esc(Descricao) + "\">\n" }
+    for each Css in Estilos {
+        S = S + "  <link rel=\"stylesheet\" href=\"" + Esc(Css) + "\">\n"
+    }
+    for each Js in Scripts {
+        S = S + "  <script defer src=\"" + Esc(Js) + "\"></script>\n"
+    }
+    S = S + "</head>\n";
+    return S
+}
+
+funct Documento(Object Ctx, Object Corpo) {
+    str Titulo = str(Ctx.get("title", "Flast"));
+    str Descricao = str(Ctx.get("description", ""));
+    list Estilos = Ctx.get("style", []);
+    list Scripts = Ctx.get("script", []);
+    return Doctype() + "\n<html lang=\"pt\">\n" + HeadHtml(Titulo, Descricao, Estilos, Scripts) + "<body>\n" + Corpo + "\n</body>\n</html>"
+}
+
+# Lista simples: RenderItem e uma funct(Item) -> html
+funct Lista(Object Itens, Object RenderItem) {
+    str S = "<ul>\n";
+    for each It in Itens {
+        S = S + "  <li>" + RenderItem(It) + "</li>\n"
+    }
+    S = S + "</ul>";
+    return S
+}
+
+# Nav: Links e lista de {href, texto}
+funct Nav(Object Links) {
+    str S = "<nav>\n";
+    for each L in Links {
+        S = S + "  <a href=\"" + Esc(L["href"]) + "\">" + Esc(L["texto"]) + "</a>\n"
+    }
+    S = S + "</nav>";
+    return S
+}

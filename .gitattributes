@@ -1,0 +1,18 @@
+# Linguagem do repo: Flast/Jinga (.pr, .fhx) e C (a VM/linguagem e em C;
+# o GitHub/Linguist usa "linguist-language" para classificar).
+*.pr linguist-language=C
+*.fhx linguist-language=HTML
+*.pr linguist-detectable=true
+*.fhx linguist-detectable=true
+
+# Arquivos gerados do build nao contam como linguagem
+flast.carregadores.pr linguist-generated=true
+examples/basic/flast.gerado/** linguist-generated=true
+
+# Extensao VS Code: o JS e apenas o cliente do editor (minimo)
+*.js linguist-detectable=false
+integration/vscode/src/extension.js linguist-language=JavaScript linguist-detectable=false
+
+# Texto/markdown/json nao distorcem o grafico
+*.md linguist-documentation
+*.json linguist-detectable=false

@@ -1,0 +1,123 @@
+from './html' import Esc
+
+# Flast — Component (o "React" do Flast, em sintaxe Jinga)
+#
+# Um COMPONENTE e uma funct que recebe um dict de props e devolve HTML
+# (string).  E a mesma coisa que o React faz com `function Comp(props)`:
+#
+#   funct Titulo(dict Props) {
+#       return "<h1>" + H(Props["texto"]) + "</h1>"
+#   }
+#
+# Uso dentro de uma pagina:
+#
+#   funct Render(dict Ctx) {
+#       return Componente.Compor([
+#           {"comp": Titulo, "props": {"texto": "Ola"}},
+#           {"comp": Lista,  "props": {"itens": ["a", "b"]}}
+#       ])
+#   }
+#
+# ou, mais direto, chamando a funct: `Titulo({"texto": "Ola"})`.
+#
+# UTILIDADES (no espirito do React):
+#   Componente.Criar(Tag, Attrs, Filhos)   -> cria um elemento ("<tag ...>")
+#   Componente.Compor(Lista)               -> renderiza uma lista de
+#                                              {"comp": funct, "props": dict}
+#                                              ou strings cruas
+#   Componente.Props(Padrao, Dados)        -> merge de props com defaults
+#   Componente.Filhos(Props)               -> children (html) do comp
+#   Componente.Classe(Base, Ativo)         -> className condicional
+#   Componente.Repeat(Itens, Funcao)       -> lista renderizada (key opcional)
+#   Componente.Se(Ativo, Html)             -> html so se Ativo == True
+#   Componente.Atributos(Dict)             -> " k=\"v\"" escapado
+#
+# ATENCAO (tipo estrito da linguagem): `dict Props` e obrigatorio — props
+# vao sempre como dict.  O retorno e `str`.
+
+# Junta props: os valores de `Dados` sobrescrevem `Padrao`.
+funct Props(Object Padrao, Object Dados) {
+    dict Saida = {};
+    for each K in Padrao.keys() { Saida[K] = Padrao[K] }
+    for each K in Dados.keys() { Saida[K] = Dados[K] }
+    return Saida
+}
+
+# children (html que veio "dentro" do componente)
+funct Filhos(Object Props) {
+    if Props == Null { return "" }
+    if Props.has("children") == False { return "" }
+    return str(Props["children"])
+}
+
+# className condicional (estilo clsx)
+funct Classe(str Base, bool Ativo) {
+    if Ativo == True { return Base + " ativo" }
+    return Base
+}
+
+# Se Ativo, renderiza Html; senao, "".
+funct Se(bool Ativo, str Html) {
+    if Ativo == True { return Html }
+    return ""
+}
+
+# Atributos HTML a partir de um dict: {"id": "x", "class": "y"} -> " id=\"x\" class=\"y\""
+# Valores Null ou False sao omitidos; True vira atributo booleano.
+funct Atributos(Object Dict) {
+    str S = "";
+    if Dict == Null { return S }
+    for each K in Dict.keys() {
+        V = Dict[K];
+        if V == Null { continue }
+        if V == False { continue }
+        if V == True { S = S + " " + str(K); continue }
+        S = S + " " + str(K) + "=\"" + Esc(str(V)) + "\""
+    }
+    return S
+}
+
+# Cria um elemento com tag, atributos e filhos (que podem ser str ou lista de str).
+funct Criar(str Tag, Object Attrs, Object Filhos) {
+    str FilhoHtml = "";
+    str T = type(Filhos);
+    if T == "list" {
+        for each F in Filhos {
+            if F == Null { continue }
+            FilhoHtml = FilhoHtml + str(F)
+        }
+    } elif T == "str" {
+        FilhoHtml = Filhos
+    }
+    str At = "";
+    if Attrs != Null { At = Atributos(Attrs) }
+    return "<" + Tag + At + ">" + FilhoHtml + "</" + Tag + ">"
+}
+
+# Renderiza uma lista de elementos: cada item e
+#   {"comp": Funct, "props": dict}  ou  uma string (html cru).
+funct Compor(Object Lista) {
+    str Saida = "";
+    for each Item in Lista {
+        str T = type(Item);
+        if T == "str" { Saida = Saida + Item; continue }
+        if T == "dict" {
+            Comp = Item.get("comp", Null);
+            P = Item.get("props", {});
+            if P == Null { P = {} }
+            if Comp != Null {
+                Saida = Saida + str(Comp(P))
+            }
+        }
+    }
+    return Saida
+}
+
+# Repete um renderizador para cada item de uma lista.
+funct Repeat(Object Itens, Object Funcao) {
+    str Saida = "";
+    for each It in Itens {
+        Saida = Saida + str(Funcao(It))
+    }
+    return Saida
+}

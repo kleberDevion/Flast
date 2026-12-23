@@ -1,0 +1,684 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Flast FHX",
+  "scopeName": "source.fhx",
+  "fileTypes": [
+    "fhx"
+  ],
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#jsx"
+    },
+    {
+      "include": "#decorators"
+    },
+    {
+      "include": "#declarations"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#constants"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#calls"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.number-sign.jinga",
+          "match": "#.*$"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "comment": "literal de BYTES (b/B, br/rb cru): escopo proprio, sem interpolacao — bytes nao interpola",
+          "name": "string.quoted.bytes.jinga",
+          "begin": "\\b([bB][rR]?|[rR][bB])(''')",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.prefix.jinga"
+            }
+          },
+          "end": "'''",
+          "patterns": [
+            {
+              "name": "constant.character.escape.jinga",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.bytes.jinga",
+          "begin": "\\b([bB][rR]?|[rR][bB])(\")",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.prefix.jinga"
+            }
+          },
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.jinga",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.bytes.jinga",
+          "begin": "\\b([bB][rR]?|[rR][bB])(')",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.prefix.jinga"
+            }
+          },
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.jinga",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "comment": "f-string: SO ela interpola `{expr}` dentro das aspas. Na string comum a interpolacao por chaves fica FORA (`\"texto\" {x} \"mais\"`), entao um `{` dentro de \"...\" e texto — a regra antiga abria interpolacao ali e o arquivo inteiro ia junto ate um `}` qualquer.",
+          "name": "string.quoted.triple.jinga",
+          "begin": "\\b([fF][rR]?|[rR][fF])(''')",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.prefix.jinga"
+            }
+          },
+          "end": "'''",
+          "patterns": [
+            {
+              "name": "constant.character.escape.jinga",
+              "match": "\\\\."
+            },
+            {
+              "include": "#interp"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.jinga",
+          "begin": "\\b([fF][rR]?|[rR][fF])(\")",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.prefix.jinga"
+            }
+          },
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.jinga",
+              "match": "\\\\."
+            },
+            {
+              "include": "#interp"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.jinga",
+          "begin": "\\b([fF][rR]?|[rR][fF])(')",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.prefix.jinga"
+            }
+          },
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.jinga",
+              "match": "\\\\."
+            },
+            {
+              "include": "#interp"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.triple.jinga",
+          "begin": "([rR]?)'''",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.prefix.jinga"
+            }
+          },
+          "end": "'''",
+          "patterns": [
+            {
+              "name": "constant.character.escape.jinga",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.jinga",
+          "begin": "([rR]?)\"",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.prefix.jinga"
+            }
+          },
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.jinga",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.jinga",
+          "begin": "([rR]?)'",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.prefix.jinga"
+            }
+          },
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.jinga",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "interp": {
+      "name": "meta.embedded.jinga",
+      "begin": "\\{",
+      "end": "\\}",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.template-expression.begin.jinga"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.template-expression.end.jinga"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#strings"
+        },
+        {
+          "include": "#keywords"
+        },
+        {
+          "include": "#constants"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "include": "#calls"
+        }
+      ]
+    },
+    "decorators": {
+      "name": "meta.decorator.jinga",
+      "match": "(@)([A-Za-z_][\\w]*(?:\\.[A-Za-z_]\\w*)*)",
+      "captures": {
+        "1": {
+          "name": "punctuation.decorator.jinga"
+        },
+        "2": {
+          "name": "entity.name.function.decorator.jinga"
+        }
+      }
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(funct)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.function.jinga keyword.declaration.function.jinga keyword.jinga"
+            },
+            "2": {
+              "name": "entity.name.function.jinga"
+            }
+          }
+        },
+        {
+          "match": "\\b(Entity|class|Class|model|enum)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.class.jinga keyword.declaration.class.jinga keyword.jinga"
+            },
+            "2": {
+              "name": "entity.name.type.class.jinga"
+            }
+          }
+        },
+        {
+          "comment": "heranca: o nome do pai tambem e um tipo",
+          "match": "(?<=\\b(?:Entity|class|Class)\\s{1,20})[A-Za-z_]\\w*\\s*\\(\\s*([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "entity.other.inherited-class.jinga"
+            }
+          }
+        },
+        {
+          "comment": "parametros da declaracao — o C# pinta parametro de azul claro",
+          "begin": "(?<=\\bfunct\\s{1,4}[A-Za-z_]\\w{0,64})\\(",
+          "end": "\\)",
+          "patterns": [
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#numbers"
+            },
+            {
+              "include": "#constants"
+            },
+            {
+              "comment": "tipo do parametro — GERADO por scripts/gera_realce.pr (mesma lista da regra de tipos)",
+              "name": "storage.type.jinga",
+              "match": "\\b(str|int|flo|bool|list|dict|tup|char|Object|long|byte|type|PoolFile|void)\\b(?!\\s*=[^=])"
+            },
+            {
+              "comment": "TIPOS DE LARGURA FIXA (int8_t..flo256_t): NOME de tipo, nao palavra primitiva. GERADO por gera_realce.pr a partir de `tipos_largura`; vem DEPOIS da regra acima porque a ultima regra que casa vence. Sai no teal #4EC9B0 (a convencao do C#: `int` azul, `Int32` teal).",
+              "name": "entity.name.type.jinga",
+              "match": "\\b(int256_t|int128_t|int64_t|int32_t|int16_t|int8_t|flo256_t|flo128_t|flo64_t|flo32_t|flo16_t|flo8_t)\\b(?!\\s*=[^=])"
+            },
+            {
+              "match": "\\b[A-Za-z_]\\w*\\b",
+              "name": "variable.parameter.jinga"
+            }
+          ]
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "comment": "`self`",
+          "match": "\\bself\\b",
+          "name": "variable.language.self.jinga"
+        },
+        {
+          "comment": "Os parametros do campo de `model` (`nome: str(length=20, regex=\"...\")`): sao NOMES de parametro, nao palavra-chave — o `in` aqui nao e o operador. So quando vem `=` logo depois.",
+          "match": "\\b(length|regex|in|not_in|min|max|optional|of)(?=\\s*=[^=])",
+          "name": "variable.parameter.model.jinga"
+        },
+        {
+          "name": "keyword.control.jinga",
+          "match": "\\b(if|elif|else|while|for|each|in|is|match|case|try|catch|finally|raise|return|yield|break|continue|using|await|async|import|from|as|global|count|to|of)\\b"
+        },
+        {
+          "name": "keyword.operator.logical.jinga",
+          "match": "\\b(and|or|not|Not)\\b"
+        },
+        {
+          "comment": "A PALAVRA que declara funcao. Escopo proprio, com dois nomes de reserva atras: um tema que nao conheca `storage.type.function` ainda casa `keyword.declaration.function`, e um que nao conheca nenhum dos dois casa `keyword`. Sem essa cauda, tema que so estiliza o generico deixava `funct` sem cor nenhuma.",
+          "name": "storage.type.function.jinga keyword.declaration.function.jinga keyword.jinga",
+          "match": "\\b(funct)\\b"
+        },
+        {
+          "comment": "As palavras que declaram TIPO. Iam no mesmo escopo dos tipos primitivos, e com isso `Entity`, `class` e `int` saiam da mesma cor — a pagina inteira azul. O `(?!\\s*=)` tira o caso `model=Rota`: ali `model` e NOME DE ARGUMENTO da rota, nao declaracao de model, e pintar de palavra-chave mentia sobre o que a linha faz.",
+          "name": "storage.type.class.jinga keyword.declaration.class.jinga keyword.jinga",
+          "match": "\\b(Entity|class|Class|model|enum)\\b(?!\\s*=)"
+        },
+        {
+          "comment": "idem: `int = 1` ou `type=...` como nome de argumento nao e tipo",
+          "name": "storage.type.jinga",
+          "match": "\\b(str|int|flo|bool|list|dict|tup|char|Object|long|byte|type|PoolFile|void)\\b(?!\\s*=[^=])"
+        },
+        {
+          "comment": "TIPOS DE LARGURA FIXA: NOME de tipo (teal #4EC9B0), nao palavra primitiva. GERADO por gera_realce.pr a partir de `tipos_largura`; depois da regra acima, porque a ultima que casa vence.",
+          "name": "entity.name.type.jinga",
+          "match": "\\b(int256_t|int128_t|int64_t|int32_t|int16_t|int8_t|flo256_t|flo128_t|flo64_t|flo32_t|flo16_t|flo8_t)\\b(?!\\s*=[^=])"
+        },
+        {
+          "comment": "static/nonnull sao modificadores COLADOS na declaracao — de funct E de campo (`public static Object mapp = ...`), em qualquer ordem com o tipo e a visibilidade. Pintam quando vem uma palavra atras (modificador, tipo, nome ou funct); `static` sozinho numa expressao continua nome comum. A lista antiga de tipos no lookahead nao tinha long/Object/list e nao cobria campo.",
+          "name": "storage.modifier.jinga keyword.modifier.jinga keyword.jinga",
+          "match": "\\b(static|nonnull)\\b(?=\\s+[A-Za-z_])"
+        },
+        {
+          "name": "storage.modifier.jinga keyword.modifier.jinga keyword.jinga",
+          "match": "\\b(private|public)\\b"
+        },
+        {
+          "name": "keyword.control.verb.jinga",
+          "match": "\\b(PUSH|GET|POST|PUT|DELETE|JSON)\\b"
+        },
+        {
+          "comment": "builtins",
+          "name": "support.function.builtin.jinga",
+          "match": "\\b(assert|post|len|str|int|long|flo|bool|type|abs|pow|round|hex|bin|oct|ord|chr|range|list|tup|dict|sum|min|max|sorted|reversed|enumerate|zip|addEnd|addStart|removeEnd|removeStart|map|filter|open|sleep|gather|input|id|load)\\s*(?=\\()"
+        },
+        {
+          "comment": "operadores de simbolo e pontuacao: sem escopo, o tema nao tinha como pinta-los, e ficavam na cor do texto comum",
+          "name": "keyword.operator.jinga",
+          "match": "\\*\\*|//|==|!=|<=|>=|&&|\\|\\||<<|>>|\\+=|-=|\\*=|/=|%=|\\+\\+|--|[-+*/%=<>!&|^~]"
+        },
+        {
+          "name": "punctuation.jinga",
+          "match": "[()\\[\\]{},;:.]"
+        },
+        {
+          "comment": "GERADO por scripts/gera_realce.pr a partir de `pool --metadata` (chave `excecoes`, a tabela do catch). As tres listas desta gramatica (tipos, builtins, excecoes) sao geradas; nao edite a mao.",
+          "name": "support.class.exception.jinga",
+          "match": "\\b(Exception|OSError|FileExistsError|FileNotFoundError|IsADirectoryError|NotADirectoryError|PermissionError|NetworkError|IOError|LookupError|IndexError|KeyError|ArithmeticError|ZeroDivisionError|OverflowError|ValueError|UnicodeError|UnicodeDecodeError|UnicodeEncodeError|AttributedValueError|ConversionError|RuntimeError|RecursionError|TypeError|AttributeError|NameError|ImportError|MemoryError|AssertionError|SyntaxError|NotImplementedError|TimeoutError|DatabaseError)\\b"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.boolean.jinga",
+          "match": "\\b(True|False)\\b"
+        },
+        {
+          "name": "constant.language.null.jinga",
+          "match": "\\bNull\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "name": "constant.numeric.jinga",
+      "match": "\\b(0[xX][0-9a-fA-F]+|0[oO][0-7]+|0[bB][01]+|\\d+\\.?\\d*([eE][+-]?\\d+)?)\\b"
+    },
+    "calls": {
+      "patterns": [
+        {
+          "comment": "__name__, __init__, __file__: nomes da linguagem, nao variaveis do usuario",
+          "name": "support.variable.dunder.jinga",
+          "match": "\\b__\\w+__\\b"
+        },
+        {
+          "comment": "base(Pai).membro: o pai, como o super; contextual, so com ( logo depois",
+          "name": "keyword.control.base.jinga",
+          "match": "\\bbase(?=\\s*\\()"
+        },
+        {
+          "match": "\\b([A-Za-z_]\\w*)\\s*(?=\\()",
+          "captures": {
+            "1": {
+              "name": "entity.name.function.call.jinga"
+            }
+          }
+        },
+        {
+          "comment": "acesso a membro sem chamada e propriedade",
+          "match": "(?<=\\.)([A-Za-z_]\\w*)\\b(?!\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "variable.other.property.jinga"
+            }
+          }
+        }
+      ]
+    },
+    "jsx": {
+      "patterns": [
+        {
+          "include": "#jsx-fragment"
+        },
+        {
+          "include": "#jsx-self"
+        },
+        {
+          "include": "#jsx-tag-children"
+        },
+        {
+          "include": "#jsx-empty"
+        }
+      ]
+    },
+    "jsx-attributes": {
+      "patterns": [
+        {
+          "name": "entity.other.attribute-name.fhx",
+          "match": "\\b[A-Za-z_][\\w:-]*(?=\\s*=)"
+        },
+        {
+          "name": "string.quoted.double.fhx",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.fhx",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.fhx",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.fhx",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "include": "#jsx-expr"
+        }
+      ]
+    },
+    "jsx-expr": {
+      "name": "meta.embedded.expression.fhx",
+      "begin": "\\{",
+      "end": "\\}",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.expression.begin.fhx"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.expression.end.fhx"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#jsx"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "include": "#keywords"
+        },
+        {
+          "include": "#constants"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "include": "#calls"
+        }
+      ]
+    },
+    "jsx-fragment": {
+      "name": "meta.tag.fragment.fhx",
+      "begin": "<>",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.tag.begin.fhx"
+        }
+      },
+      "end": "(</>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.end.fhx"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#jsx"
+        },
+        {
+          "include": "#jsx-expr"
+        },
+        {
+          "include": "#comments"
+        }
+      ]
+    },
+    "jsx-children": {
+      "begin": "(>)(?=[^<>]*\\{)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.end.fhx"
+        }
+      },
+      "end": "(?=<)",
+      "patterns": [
+        {
+          "include": "#jsx-expr"
+        }
+      ]
+    },
+    "jsx-children-start": {
+      "begin": "(?<=>)([^<{>]*)",
+      "beginCaptures": {
+        "1": {
+          "name": "text.fhx"
+        }
+      },
+      "end": "(?=<|\\{|$)",
+      "patterns": [
+        {
+          "include": "#jsx-expr"
+        }
+      ]
+    },
+    "jsx-self": {
+      "name": "meta.tag.other.fhx",
+      "match": "(<)([A-Za-z][\\w.-]*)((?:\\s+[^<>]*?)?)(\\s*/>)",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.fhx"
+        },
+        "2": {
+          "name": "entity.name.tag.fhx"
+        },
+        "3": {
+          "patterns": [
+            {
+              "include": "#jsx-attributes"
+            }
+          ]
+        },
+        "4": {
+          "name": "punctuation.definition.tag.end.fhx"
+        }
+      }
+    },
+    "jsx-tag": {
+      "name": "meta.tag.other.fhx",
+      "begin": "(<)([A-Za-z][\\w.-]*)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.fhx"
+        },
+        "2": {
+          "name": "entity.name.tag.fhx"
+        }
+      },
+      "end": "(>(?![^<>]*\\{))",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.end.fhx"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#jsx-attributes"
+        },
+        {
+          "include": "#jsx-expr"
+        }
+      ]
+    },
+    "jsx-empty": {
+      "name": "punctuation.definition.tag.fhx",
+      "match": "(</?)([A-Za-z][\\w.-]*)?(>)",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.fhx"
+        },
+        "2": {
+          "name": "entity.name.tag.fhx"
+        },
+        "3": {
+          "name": "punctuation.definition.tag.end.fhx"
+        }
+      }
+    },
+    "jsx-tag-children": {
+      "name": "meta.tag.other.fhx",
+      "begin": "(<)([A-Za-z][\\w.-]*)(?=[^<>]*?>)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.fhx"
+        },
+        "2": {
+          "name": "entity.name.tag.fhx"
+        }
+      },
+      "end": "(</)([A-Za-z][\\w.-]*)(>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.fhx"
+        },
+        "2": {
+          "name": "entity.name.tag.fhx"
+        },
+        "3": {
+          "name": "punctuation.definition.tag.end.fhx"
+        }
+      },
+      "patterns": [
+        {
+          "name": "meta.tag.attributes.fhx",
+          "begin": "(?=[^<>]*?>)",
+          "end": "/?>",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.tag.end.fhx"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#jsx-attributes"
+            }
+          ]
+        },
+        {
+          "include": "#jsx-expr"
+        },
+        {
+          "include": "#jsx"
+        }
+      ]
+    }
+  }
+}

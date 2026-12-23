@@ -1,0 +1,207 @@
+# Flast — Ctx (contexto da requisicao)
+#
+# Toda `page.pr`, `layout.pr`, `loading.pr`, `error.pr`, `not-found.pr` e
+# `route.pr` recebe um `Ctx` — um dict com tudo que a requisicao trouxe e
+# alguns utilitarios de navegacao.  O contrato imita o que o Next.js entrega
+# como props (params, searchParams) mais o que ele expoe por
+# `headers()`/`cookies()`/`redirect()`/`notFound()`.
+#
+#   Ctx["path"]        -> "/users/42"
+#   Ctx["method"]      -> "GET"
+#   Ctx["params"]      -> {"id": "42"}            (segmentos dinamicos)
+#   Ctx["search"]      -> {"q": ["termo"]}        (query string, como no jinker)
+#   Ctx["query"]       -> {"q": "termo"}          (atalho: 1 valor por chave)
+#   Ctx["headers"]     -> dict (nomes originais)
+#   Ctx["cookies"]     -> dict {nome: valor}      (do header Cookie)
+#   Ctx["body"]        -> dict/lista/texto do corpo (route.pr)
+#   Ctx["status"]      -> status HTTP corrente
+#   Ctx["headers_out"] -> dict de cabecalhos que a pagina quer mandar
+#   Ctx["set_cookies"] -> lista de strings "nome=valor; Path=/..."
+#   Ctx["url"]         -> URL completa (scheme://host + path + query)
+#   Ctx["host"]        -> host[:porta]
+#   Ctx["scheme"]      -> "http" ou "https"
+#
+# Funcoes auxiliares (importadas de `framework/ctx`):
+#   Redirecionar(Ctx, Destino, Status=307)  -> marca redirect no Ctx
+#   NaoEncontrado(Ctx)                      -> marca 404 no Ctx
+#   ErroHttp(Ctx, Status, Mensagem)         -> marca erro no Ctx
+#   Respondido(Ctx, Status, Corpo)          -> marca resposta pronta (route)
+#   JsonCtx(Ctx, Dados, Status=200)         -> resposta JSON pronta
+#   EhRedirect(Ctx) / EhNaoEncontrado(Ctx) / EhResposta(Ctx)
+
+# ---------------------------------------------------------------------------
+# Construcao do contexto a partir de um request do jinker
+# ---------------------------------------------------------------------------
+
+funct LerCookies(Object HeaderCookie) {
+    dict Saida = {}
+    if HeaderCookie == Null { return Saida }
+    str Bruto = str(HeaderCookie)
+    for each Par in Bruto.split(";") {
+        str P = Par.strip()
+        if P == "" { continue }
+        int Eq = P.find("=")
+        if Eq < 0 { continue }
+        str Nome = P[:Eq].strip()
+        str Valor = P[Eq + 1:].strip()
+        Saida[Nome] = Valor
+    }
+    return Saida
+}
+
+funct UrlCompleta(Object Scheme, Object Host, Object Path) {
+    str H = Host
+    if H == "" { H = "localhost" }
+    return Scheme + "://" + H + Path
+}
+
+funct BuscaSimples(Object Search) {
+    dict Saida = {}
+    if Search == Null { return Saida }
+    for each K in Search.keys() {
+        Object V = Search[K]
+        if type(V) == "list" {
+            if len(V) > 0 { Saida[K] = V[0] }
+            else { Saida[K] = "" }
+        } else {
+            Saida[K] = V
+        }
+    }
+    return Saida
+}
+
+# Converte o RequestProxy (jinker) no Ctx do Flast.
+# Params = {nome: valor} dos segmentos dinamicos que o router casou.
+# RouteBody = corpo ja parseado (dict/lista/string) quando houver.
+funct Montar(Object Req, Object Params, RouteBody) {
+    dict Hdr = {}
+    try {
+        Hdr = Req.headers
+        if Hdr == Null { Hdr = {} }
+    } catch (E) {
+        Hdr = {}
+    }
+
+    str Host = ""
+    str Scheme = "http"
+    for each K in Hdr.keys() {
+        str Kk = str(K).lower()
+        if Kk == "host" { Host = str(Hdr[K]) }
+        if Kk == "x-forwarded-proto" { Scheme = str(Hdr[K]) }
+    }
+
+    str Path = "/"
+    try { Path = str(Req.path) } catch (E) { Path = "/" }
+
+    # NOTA: RequestProxy nao tem como listar as chaves da query string (nao
+    # existe .query nem .get_query()).  Guardamos o proprio req em "req" e
+    # expomos leitura sob demanda via Q(Ctx, chave).
+    dict Busca = {}
+
+    str CookieHdr = ""
+    for each K in Hdr.keys() {
+        if str(K).lower() == "cookie" { CookieHdr = str(Hdr[K]) }
+    }
+
+    dict P = {}
+    if Params != Null { P = Params }
+
+    dict Ctx = {
+        "req": Req,
+        "path": Path,
+        "method": str(Req.method),
+        "params": P,
+        "search": Busca,
+        "query": BuscaSimples(Busca),
+        "headers": Hdr,
+        "cookies": LerCookies(CookieHdr),
+        "body": RouteBody,
+        "host": Host,
+        "scheme": Scheme,
+        "url": UrlCompleta(Scheme, Host, Path),
+        "status": 200,
+        "headers_out": {},
+        "set_cookies": [],
+        "redirect": Null,
+        "not_found": False,
+        "error": Null,
+        "resposta": Null,
+        "meta": {}
+    }
+    return Ctx
+}
+
+# ---------------------------------------------------------------------------
+# Helpers de navegacao e resposta
+# ---------------------------------------------------------------------------
+
+funct Redirecionar(Object Ctx, Object Destino, Object Status) {
+    Ctx["redirect"] = {"destino": Destino, "status": Status}
+    return Null
+}
+
+funct NaoEncontrado(Object Ctx) {
+    Ctx["not_found"] = True
+    return Null
+}
+
+funct ErroHttp(Object Ctx, Object Status, Object Mensagem) {
+    Ctx["error"] = {"status": Status, "mensagem": Mensagem}
+    return Null
+}
+
+funct Respondido(Object Ctx, Object Status, Object Corpo) {
+    Ctx["resposta"] = {"status": Status, "corpo": Corpo}
+    return Null
+}
+
+funct JsonCtx(Object Ctx, Object Dados, Object Status) {
+    Respondido(Ctx, Status, Dados)
+    return Null
+}
+
+# Le um parametro da query string SOB DEMANDA via request.get(Chave).
+# (RequestProxy nao lista chaves da query string — ver LIMITACOES.)
+funct Q(Object Ctx, Object Chave, Object Padrao) {
+    Req = Ctx.get("req", Null);
+    if Req == Null { return Padrao }
+    V = Null;
+    try { V = Req.get(Chave) } catch (Exception E) { V = Null }
+    if V == Null { return Padrao }
+    str T = type(V);
+    if T == "list" {
+        if len(V) > 0 { return str(V[0]) }
+        return Padrao
+    }
+    return str(V)
+}
+
+funct Param(Object Ctx, Object Chave, Object Padrao) {
+    dict Ps = Ctx["params"]
+    if Ps.has(Chave) { return str(Ps[Chave]) }
+    return Padrao
+}
+
+# ---------------------------------------------------------------------------
+# Estado de controle
+# ---------------------------------------------------------------------------
+
+funct EhRedirect(Object Ctx) {
+    if Ctx["redirect"] != Null { return True }
+    return False
+}
+
+funct EhNaoEncontrado(Object Ctx) {
+    if Ctx["not_found"] == True { return True }
+    return False
+}
+
+funct EhResposta(Object Ctx) {
+    if Ctx["resposta"] != Null { return True }
+    return False
+}
+
+funct EhErro(Object Ctx) {
+    if Ctx["error"] != Null { return True }
+    return False
+}

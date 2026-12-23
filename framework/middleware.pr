@@ -1,0 +1,76 @@
+# Flast — Middleware
+#
+# Equivalente ao `middleware.ts` do Next.js.  Um arquivo `middleware.pr`
+# dentro de `app/` (ou de qualquer segmento) intercepta as requisicoes das
+# paginas daquele segmento ANTES de a pagina rodar.
+#
+# O arquivo precisa declarar (variaveis de topo, lidas quando o middleware
+# for carregado):
+#
+#   Filtro = "/admin"            # so roda para paths que comecam com isso
+#                                 # ("" ou "/" = roda para todo o segmento)
+#   funct Handle(Ctx) { ... }    # recebe o Ctx; devolve:
+#                                 #   Null               -> deixa passar
+#                                 #   bool True          -> deixa passar
+#                                 #   dict {status, body} -> responde e para
+#                                 #   dict {redirect, status} -> redireciona
+#
+# Exemplo (app/admin/middleware.pr):
+#
+#   Filtro = "/admin"
+#
+#   funct Handle(Ctx) {
+#       if Ctx["cookies"].has("session") == False {
+#           Redirecionar(Ctx, "/login", 307)
+#       }
+#       return Null
+#   }
+#
+# O Flast chama `Handle(Ctx)` e inspeciona o Ctx de volta: se houver
+# `Ctx["redirect"]`, `Ctx["resposta"]` ou `Ctx["error"]`, a requisicao para
+# ali (o mesmo modelo dos helpers de ctx.pr).
+
+# Aplica o middleware Mw (dict {handle, filtro}) ao Ctx.  Devolve True se
+# pode continuar (passou), False se respondeu/redirecionou/errou.
+funct Aplicar(Object Mw, Object Ctx) {
+    if Mw == Null { return True }
+    str Filtro = Mw.get("filtro", "")
+    if Filtro != "" and Filtro != "/" {
+        str P = Ctx["path"]
+        bool Casa = False
+        if P == Filtro { Casa = True }
+        elif P.startswith(Filtro + "/") { Casa = True }
+        if Casa == False { return True }
+    }
+    Object H = Mw.get("handle", Null)
+    if H == Null { return True }
+
+    AntesRedirect = Ctx["redirect"]
+    AntesResposta = Ctx["resposta"]
+    AntesErro = Ctx["error"]
+
+    Ret = H(Ctx)
+
+    if Ctx["redirect"] != AntesRedirect and Ctx["redirect"] != Null { return False }
+    if Ctx["resposta"] != AntesResposta and Ctx["resposta"] != Null { return False }
+    if Ctx["error"] != AntesErro and Ctx["error"] != Null { return False }
+
+    # o middleware pode devolver a decisao como dict (estilo NextResponse)
+    if Ret != Null and type(Ret) == "dict" {
+        if Ret.has("redirect") {
+            Ctx["redirect"] = {"destino": str(Ret["redirect"]), "status": int(Ret.get("status", 307))}
+            return False
+        }
+        if Ret.has("status") {
+            Ctx["resposta"] = {"status": int(Ret["status"]), "corpo": Ret.get("body", Ret.get("corpo", ""))}
+            return False
+        }
+        if Ret.has("error") {
+            Ctx["error"] = {"status": int(Ret.get("status", 500)), "mensagem": str(Ret["error"])}
+            return False
+        }
+    }
+    if Ret == True { return True }
+    if Ret == False { return False }
+    return True
+}

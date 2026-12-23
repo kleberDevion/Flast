@@ -1,0 +1,34 @@
+{
+  "name": "flast-fhx",
+  "displayName": "Flast FHX",
+  "description": "Syntax highlighting for Flast .fhx files (Jinga with JSX).",
+  "version": "0.1.0",
+  "publisher": "kleberdevion",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "fhx",
+        "aliases": [
+          "FHX"
+        ],
+        "extensions": [
+          ".fhx"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "fhx",
+        "scopeName": "source.fhx",
+        "path": "./syntaxes/fhx.tmLanguage.json"
+      }
+    ]
+  }
+}

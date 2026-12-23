@@ -1,0 +1,461 @@
+import os
+
+# Flast — Router
+#
+# Varre a pasta `app/` (file-system routing, igual ao App Router do Next.js)
+# e transforma a arvore de arquivos em rotas:
+#
+#   app/page.pr                 -> GET /                  (pagina)
+#   app/users/page.pr           -> GET /users             (pagina)
+#   app/users/[Id]/page.pr      -> GET /users/<Id>        (segmento dinamico)
+#   app/docs/[...Slug]/page.pr  -> GET /docs/<Slug>       (catch-all)
+#   app/api/ping/route.pr       -> verbo /api/ping        (route handler HTTP)
+#   app/old/route.301.pr        -> redirect 301 /old -> (destino no arquivo)
+#   app/(Grupo)/x/page.pr       -> GET /x                 (grupo: sem segmento)
+#   app/_privado/...            -> ignorado (pasta privada)
+#
+# Arquivos especiais por segmento: page.pr, route.pr, layout.pr, loading.pr,
+# error.pr, not-found.pr, middleware.pr.
+#
+# A lib jinker so casa um path param por segmento e nao tem catch-all; por
+# isso o casamento da URL inteira (ordem, parametros, catch-all) e feito
+# aqui em Jinga.
+
+# ---------------------------------------------------------------------------
+# Helpers de segmento
+# ---------------------------------------------------------------------------
+
+funct EhGrupo(Object Seg) {
+    if Seg.startswith("(") and Seg.endswith(")") { return True }
+    return False
+}
+
+funct EhPrivado(Object Seg) {
+    if Seg.startswith("_") { return True }
+    return False
+}
+
+funct EhCatchAll(Object Seg) {
+    if Seg.startswith("[...") and Seg.endswith("]") and len(Seg) > 5 { return True }
+    return False
+}
+
+funct EhDinamico(Object Seg) {
+    if EhCatchAll(Seg) == True { return False }
+    if Seg.startswith("[") and Seg.endswith("]") { return True }
+    return False
+}
+
+funct NomeDinamico(Object Seg) {
+    if EhCatchAll(Seg) == True { return Seg[4:len(Seg) - 1] }
+    if EhDinamico(Seg) == True { return Seg[1:len(Seg) - 1] }
+    return Seg
+}
+
+funct SegmentosDe(Object Caminho) {
+    str C = Caminho;
+    while C.startswith("/") { C = C[1:] }
+    if C == "" { return [] }
+    return C.split("/")
+}
+
+funct ExtensaoDe(Object Nome) {
+    int P = Nome.rfind(".");
+    if P < 0 { return "" }
+    return Nome[P + 1:]
+}
+
+funct NomeSemExt(Object Nome) {
+    int P = Nome.rfind(".");
+    if P < 0 { return Nome }
+    return Nome[0:P]
+}
+
+# ---------------------------------------------------------------------------
+# URL "limpa" de um conjunto de segmentos de pasta
+# ---------------------------------------------------------------------------
+
+funct SegsUrl(Object Segs) {
+    list Saida = [];
+    for each S in Segs {
+        if EhGrupo(S) or EhPrivado(S) { continue }
+        Saida.append(S)
+    }
+    return Saida
+}
+
+funct UrlDe(Object Segs) {
+    list V = SegsUrl(Segs);
+    if len(V) == 0 { return "/" }
+    return "/" + "/".join(V)
+}
+
+funct AchaNome(Object Itens, Object Nome) {
+    for each It in Itens {
+        if It["type"] == "file" and It["name"] == Nome { return It["name"] }
+    }
+    return ""
+}
+
+# `route.301.pr`, `route.permanent.pr`, `route.302.pr` ... -> redirect.
+# `route.pr` e o route handler HTTP (nao conta).
+funct AchaRedirect(Object Itens) {
+    for each It in Itens {
+        if It["type"] != "file" { continue }
+        str N = It["name"];
+        if N.startswith("route.") and N.endswith(".pr") and N != "route.pr" {
+            return N
+        }
+    }
+    return ""
+}
+
+# ---------------------------------------------------------------------------
+# Varredura
+# ---------------------------------------------------------------------------
+
+funct Walk(Object DirAbs, Object Rel, Object Segs, Object Rotas) {
+    list Itens = os.ls(DirAbs);
+    str Pagina = AchaNome(Itens, "page.pr");
+    str Handler = AchaNome(Itens, "route.pr");
+    str Layout = AchaNome(Itens, "layout.pr");
+    str Loading = AchaNome(Itens, "loading.pr");
+    str Error = AchaNome(Itens, "error.pr");
+    str Notfound = AchaNome(Itens, "not-found.pr");
+    str Midd = AchaNome(Itens, "middleware.pr");
+    str Redir = AchaRedirect(Itens);
+    str LayoutAbs = "";
+    if Layout != "" { LayoutAbs = DirAbs + "/" + Layout }
+    str LoadingAbs = "";
+    if Loading != "" { LoadingAbs = DirAbs + "/" + Loading }
+    str ErrorAbs = "";
+    if Error != "" { ErrorAbs = DirAbs + "/" + Error }
+    str NotfoundAbs = "";
+    if Notfound != "" { NotfoundAbs = DirAbs + "/" + Notfound }
+    str MiddAbs = "";
+    if Midd != "" { MiddAbs = DirAbs + "/" + Midd }
+    str Url = UrlDe(Segs);
+
+    if Pagina != "" {
+        dict Rota = {
+            "tipo": "page",
+            "url": Url,
+            "segs": Segs,
+            "arquivo": DirAbs + "/" + Pagina,
+            "dir": DirAbs,
+            "rel": Rel,
+            "layout": LayoutAbs,
+            "loading": LoadingAbs,
+            "error": ErrorAbs,
+            "notfound": NotfoundAbs,
+            "middleware": MiddAbs,
+            "verbo": ""
+        };
+        Rotas.append(Rota)
+    }
+    if Handler != "" {
+        dict Rota = {
+            "tipo": "route",
+            "url": Url,
+            "segs": Segs,
+            "arquivo": DirAbs + "/" + Handler,
+            "dir": DirAbs,
+            "rel": Rel,
+            "layout": LayoutAbs,
+            "loading": LoadingAbs,
+            "error": ErrorAbs,
+            "notfound": NotfoundAbs,
+            "middleware": MiddAbs,
+            "verbo": ""
+        };
+        Rotas.append(Rota)
+    }
+    if Redir != "" {
+        str Verbo = NomeSemExt(Redir).replace("route.", "", 1);
+        dict Rota = {
+            "tipo": "redirect",
+            "url": Url,
+            "segs": Segs,
+            "arquivo": DirAbs + "/" + Redir,
+            "dir": DirAbs,
+            "rel": Rel,
+            "layout": LayoutAbs,
+            "loading": LoadingAbs,
+            "error": ErrorAbs,
+            "notfound": NotfoundAbs,
+            "middleware": MiddAbs,
+            "verbo": Verbo
+        };
+        Rotas.append(Rota)
+    }
+
+    for each D in Itens {
+        if D["type"] != "dir" { continue }
+        str Nome = D["name"];
+        if EhPrivado(Nome) { continue }
+        list Filhos = [];
+        for each S in Segs { Filhos.append(S) }
+        if EhGrupo(Nome) == False { Filhos.append(Nome) }
+        str FilhoRel = Nome;
+        if Rel != "" { FilhoRel = Rel + "/" + Nome }
+        Walk(DirAbs + "/" + Nome, FilhoRel, Filhos, Rotas)
+    }
+}
+
+# Herda loading/error/not-found dos ancestrais para as rotas que nao
+# definem os seus (no Next o boundary do segmento pai cobre os filhos).
+funct HerdarBoundaries(Object Rotas) {
+    for each R in Rotas {
+        list Sr = R["segs"];
+        int K = len(Sr) - 1;
+        while K >= 0 {
+            list Prefixo = [];
+            int I = 0;
+            while I < K {
+                Prefixo.append(Sr[I]);
+                I = I + 1
+            }
+            for each A in Rotas {
+                if A["segs"] == Prefixo {
+                    if A["notfound"] != "" and R["notfound"] == "" { R["notfound"] = A["notfound"] }
+                    if A["error"] != "" and R["error"] == "" { R["error"] = A["error"] }
+                    if A["loading"] != "" and R["loading"] == "" { R["loading"] = A["loading"] }
+                }
+            }
+            K = K - 1
+        }
+    }
+    return Rotas
+}
+
+funct Montar(Object AppDir) {
+    list Rotas = [];
+    if os.isdir(AppDir) == False { return Rotas }
+    list Segs = [];
+    Walk(AppDir, "", Segs, Rotas);
+    HerdarBoundaries(Rotas);
+    return Ordena(Rotas)
+}
+
+# ---------------------------------------------------------------------------
+# Ordenacao por especificidade
+# ---------------------------------------------------------------------------
+
+funct Prof(Object Segs) {
+    list S = SegsUrl(Segs);
+    if len(S) == 0 { return 0 }
+    return len(S)
+}
+
+funct Fixos(Object Segs) {
+    int N = 0;
+    for each S in SegsUrl(Segs) {
+        if EhDinamico(S) or EhCatchAll(S) { continue }
+        N = N + 1
+    }
+    return N
+}
+
+funct TemCatch(Object Segs) {
+    for each S in SegsUrl(Segs) {
+        if EhCatchAll(S) { return True }
+    }
+    return False
+}
+
+# Retorna True se A deve vir antes de B na ordem de precedencia.
+funct AntesDe(Object A, Object B) {
+    bool Ac = TemCatch(A["segs"]);
+    bool Bc = TemCatch(B["segs"]);
+    if Ac == True and Bc == False { return False }
+    if Ac == False and Bc == True { return True }
+    int Pa = Prof(A["segs"]);
+    int Pb = Prof(B["segs"]);
+    if Pa > Pb { return True }
+    if Pa < Pb { return False }
+    int Fa = Fixos(A["segs"]);
+    int Fb = Fixos(B["segs"]);
+    if Fa > Fb { return True }
+    if Fa < Fb { return False }
+    return False
+}
+
+funct Ordena(Object Rotas) {
+    list Saida = [];
+    for each R in Rotas { Saida.append(R) }
+    int I = 1;
+    while I < len(Saida) {
+        dict Atual = Saida[I];
+        int J = I - 1;
+        while J >= 0 {
+            bool Mover = AntesDe(Atual, Saida[J]);
+            if Mover == False { break }
+            Saida[J + 1] = Saida[J];
+            J = J - 1
+        }
+        Saida[J + 1] = Atual;
+        I = I + 1
+    }
+    return Saida
+}
+
+# ---------------------------------------------------------------------------
+# Casamento de URL
+# ---------------------------------------------------------------------------
+
+# Casa os segmentos de Url contra o padrao da rota.  Devolve:
+#   {"ok": True, "params": {nome: valor}}  ou  {"ok": False}
+funct Casa(Object Rota, Object Url) {
+    list Pad = SegsUrl(Rota["segs"]);
+    list S = SegmentosDe(Url);
+    int NPad = len(Pad);
+    int NUrl = len(S);
+    if NPad == 0 and NUrl == 0 { return {"ok": True, "params": {}} }
+
+    dict Params = {};
+    int I = 0;
+    int J = 0;
+    while I < NPad {
+        str Seg = Pad[I];
+        if EhCatchAll(Seg) == True {
+            if I >= NUrl { return {"ok": False} }
+            str Nome = NomeDinamico(Seg);
+            str Resto = "";
+            int K = I;
+            while K < NUrl {
+                if K > I { Resto = Resto + "/" }
+                Resto = Resto + S[K];
+                K = K + 1
+            }
+            Params[Nome] = Resto;
+            return {"ok": True, "params": Params}
+        }
+        if J >= NUrl { return {"ok": False} }
+        if EhDinamico(Seg) == True {
+            Params[NomeDinamico(Seg)] = S[J]
+        } else {
+            if Seg != S[J] { return {"ok": False} }
+        }
+        I = I + 1;
+        J = J + 1
+    }
+    if J != NUrl { return {"ok": False} }
+    return {"ok": True, "params": Params}
+}
+
+# Tipo: "page", "route", "redirect" ou "" (qualquer)
+funct Achar(Object Rotas, Object Url, Object Tipo) {
+    for each R in Rotas {
+        if Tipo != "" and R["tipo"] != Tipo { continue }
+        dict C = Casa(R, Url);
+        if C["ok"] == True { return {"rota": R, "params": C["params"]} }
+    }
+    return Null
+}
+
+# O `not-found.pr` do segmento mais profundo que casa com a URL.
+funct AcharNotFound(Object Rotas, Object Url) {
+    Melhor = Null;
+    int MelhorProf = -1;
+    list S = SegmentosDe(Url);
+    for each R in Rotas {
+        if R["notfound"] == "" { continue }
+        list Pad = SegsUrl(R["segs"]);
+        if len(Pad) > 0 {
+            bool Ok = True;
+            int K = 0;
+            while K < len(Pad) {
+                if K >= len(S) { Ok = False; break }
+                str Seg = Pad[K];
+                if EhCatchAll(Seg) == True { break }
+                if EhDinamico(Seg) == True { K = K + 1; continue }
+                if Seg != S[K] { Ok = False; break }
+                K = K + 1
+            }
+            if Ok == False { continue }
+        }
+        if len(Pad) > MelhorProf {
+            Melhor = R;
+            MelhorProf = len(Pad)
+        }
+    }
+    return Melhor
+}
+
+funct AcharNotFoundGlobal(Object Rotas) {
+    for each R in Rotas {
+        if R["notfound"] != "" and len(R["segs"]) == 0 { return R }
+    }
+    return Null
+}
+
+# Cadeia de layouts para uma rota: do mais externo (raiz) ao do segmento.
+funct LayoutsDa(Object Rotas, Object Rota) {
+    list Segs = Rota["segs"];
+    list Cadeia = [];
+    for each R in Rotas {
+        if R["layout"] == "" { continue }
+        list Sr = R["segs"];
+        if len(Sr) > len(Segs) { continue }
+        bool Ok = True;
+        int K = 0;
+        while K < len(Sr) {
+            if Sr[K] != Segs[K] { Ok = False; break }
+            K = K + 1
+        }
+        if Ok == False { continue }
+        if len(Sr) == len(Segs) and R["layout"] != Rota["layout"] { continue }
+        Cadeia.append({"prof": len(Sr), "arquivo": R["layout"]})
+    }
+    int I = 1;
+    while I < len(Cadeia) {
+        dict Atual = Cadeia[I];
+        int J = I - 1;
+        while J >= 0 and Cadeia[J]["prof"] > Atual["prof"] {
+            Cadeia[J + 1] = Cadeia[J];
+            J = J - 1
+        }
+        Cadeia[J + 1] = Atual;
+        I = I + 1
+    }
+    list Saida = [];
+    for each C in Cadeia { Saida.append(C["arquivo"]) }
+    return Saida
+}
+
+funct Tem(Object Lista, Object Valor) {
+    for each X in Lista {
+        if X == Valor { return True }
+    }
+    return False
+}
+
+# Cadeia de middlewares (do mais externo ao do segmento).
+funct MiddlewaresDa(Object Rotas, Object Rota) {
+    list Segs = Rota["segs"];
+    list Cadeia = [];
+    for each R in Rotas {
+        if R["middleware"] == "" { continue }
+        list Sr = R["segs"];
+        if len(Sr) > len(Segs) { continue }
+        bool Ok = True;
+        int K = 0;
+        while K < len(Sr) {
+            if Sr[K] != Segs[K] { Ok = False; break }
+            K = K + 1
+        }
+        if Ok == False { continue }
+        if Tem(Cadeia, R["middleware"]) == False {
+            Cadeia.append(R["middleware"])
+        }
+    }
+    return Cadeia
+}
+
+funct Listar(Object Rotas) {
+    list Linhas = [];
+    for each R in Rotas {
+        Linhas.append(R["tipo"] + "  " + R["url"] + "  <-  " + R["arquivo"])
+    }
+    return Linhas
+}

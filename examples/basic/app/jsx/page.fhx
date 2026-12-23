@@ -1,0 +1,22 @@
+# Pagina com JSX de verdade — o build transpila para chamadas Jinga.
+from '../../framework/html' import H
+from '../../framework/jsx' import _JsxTag, _JsxComp, _JsxFrag, _JsxSpread, ParaCada
+from '../../framework/tags' import Div, H1, P, A, Ul, Li, Span
+from '../components' import Titulo, Cartao
+
+funct Render(dict Ctx) {
+    Ctx["title"] = "JSX";
+    Itens = ["um", "dois", "tres"];
+    return <Div class="pagina" data-id="42">
+        <Titulo texto={"JSX em Jinga"} />
+        <H1 class="titulo">Olá, {Ctx["params"].get("Id", "mundo")}</H1>
+        <P>Parágrafo com <strong>negrito</strong> e {H(Itens[0])}</P>
+        <Ul>
+            {ParaCada(Itens, funct(I) { return <Li class="item">{I}</Li> })}
+        </Ul>
+        <Cartao destaque={True}><span>cartao com children</span></Cartao>
+        <>fragmento {Ctx["path"]}</>
+        <A href="/sobre" className="link">Sobre</A>
+        <Div {...{"data-x": "1"}} />
+    </Div>
+}

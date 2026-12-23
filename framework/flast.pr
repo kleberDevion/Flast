@@ -1,0 +1,660 @@
+import os
+import sys
+import json
+from dotenv import load
+from jinker import Jinker, JinkerResponse, request
+
+from './router' import Montar as _Fl_Montar
+from './router' import Achar as _Fl_Achar
+from './router' import AcharNotFound as _Fl_AcharNotFound
+from './router' import AcharNotFoundGlobal as _Fl_AcharNotFoundGlobal
+from './router' import LayoutsDa as _Fl_LayoutsDa
+from './router' import MiddlewaresDa as _Fl_MiddlewaresDa
+from './router' import Listar as _Fl_Listar
+from './ctx' import Montar as _Fl_CtxMontar
+from './ctx' import EhRedirect as _Fl_EhRedirect
+from './ctx' import EhNaoEncontrado as _Fl_EhNaoEncontrado
+from './ctx' import EhResposta as _Fl_EhResposta
+from './ctx' import EhErro as _Fl_EhErro
+from './middleware' import Aplicar as _Fl_MwAplicar
+from './html' import Documento as _Fl_Documento
+from './html' import Esc as _Fl_Esc
+from './html' import H as _Fl_H
+
+# ---------------------------------------------------------------------------
+# Estado global do framework
+# ---------------------------------------------------------------------------
+#
+# NOTA (tipo estrito da linguagem): variaveis que podem valer Null sao
+# declaradas SEM tipo escrito — o compilador fixa o tipo na primeira
+# atribuicao nao-nula e aceita Null depois.  `Object X = Null` e rejeitado
+# pelo compilador ("atribuicao incompativel"), entao fica sem tipo.
+
+private str _Base = "";
+private str _AppDir = "";
+private list _Rotas = [];
+private _App = Null
+private bool _Debug = False;
+private list _Erros = [];
+
+# Registro dos componentes carregados (chave = caminho absoluto do arquivo).
+# arquivo -> {"tipo": "page"|"layout"|..., "funcs": dict}
+private dict _Registro = {}
+
+# ---------------------------------------------------------------------------
+# Configuracao
+# ---------------------------------------------------------------------------
+
+funct _PastaDoScript() {
+    str A0 = "";
+    try { A0 = str(sys.argv[0]) } catch (Exception E) { A0 = "" }
+    str Dir = "";
+    if A0 != "" {
+        try { Dir = os.pathFolder(A0) } catch (Exception E) { Dir = "" }
+    }
+    if Dir == "" { Dir = os.cwd() }
+    return Dir
+}
+
+funct _CarregarEnv(Object BaseS) {
+    str Arq = BaseS + "/.env";
+    try {
+        if os.isfile(Arq) { load(Arq) }
+    } catch (Exception E) {}
+}
+
+# Cria o app Flast.  Devolve o Jinker por baixo (o chamador pode mexer nele,
+# mas normalmente so chama flast.Run()).
+funct Create(Object Nome) {
+    _Base = "";
+    _AppDir = "";
+    _Rotas = [];
+    _App = Null;
+    _Erros = [];
+
+    try { load("") } catch (Exception E) {}
+
+    str Dbg = os.getenv("FLAST_DEBUG", "");
+    if Dbg == "true" or Dbg == "1" { _Debug = True }
+    else { _Debug = False }
+
+    _Base = _PastaDoScript();
+
+    str AppDoEnv = os.getenv("FLAST_APP_DIR", "");
+    if AppDoEnv != "" and os.isdir(AppDoEnv) { _AppDir = AppDoEnv }
+    else { _AppDir = _Base + "/app" }
+
+    _CarregarEnv(_Base);
+
+    _App = Jinker(Nome);
+    return _App
+}
+
+funct App() { return _App }
+funct Rotas() { return _Rotas }
+funct AppDir() { return _AppDir }
+
+# O build (tools/flast-build.py) chama para apontar a pasta app gerada
+# (flast.gerado/app) quando ha JSX transpilado.
+funct _DefineAppDir(str Caminho) {
+    _AppDir = Caminho;
+    return True
+}
+funct Debug() { return _Debug }
+
+# ---------------------------------------------------------------------------
+# Registro dos componentes (chamado pelo arquivo gerado `flast.carregadores.pr`)
+# ---------------------------------------------------------------------------
+
+funct Registrar(Object Arquivo, Object Tipo, Object Funcs) {
+    _Registro[Arquivo] = {"tipo": Tipo, "funcs": Funcs};
+}
+
+funct Pegar(Object Arquivo, Object Tipo) {
+    if _Registro.has(Arquivo) == False { return Null }
+    dict R = _Registro[Arquivo];
+    if R["tipo"] == Tipo { return R["funcs"] }
+    return Null
+}
+
+funct _RegistraPage(Object Arquivo, Object Fn) { Registrar(Arquivo, "page", {"render": Fn}) }
+funct _RegistraRoute(Object Arquivo, Object Funcs) { Registrar(Arquivo, "route", Funcs) }
+funct _RegistraLayout(Object Arquivo, Object Fn) { Registrar(Arquivo, "layout", {"render": Fn}) }
+funct _RegistraLoading(Object Arquivo, Object Fn) { Registrar(Arquivo, "loading", {"render": Fn}) }
+funct _RegistraError(Object Arquivo, Object Fn) { Registrar(Arquivo, "error", {"render": Fn}) }
+funct _RegistraNotfound(Object Arquivo, Object Fn) { Registrar(Arquivo, "notfound", {"render": Fn}) }
+funct _RegistraMiddleware(Object Arquivo, Object Fn, Object Filtro) { Registrar(Arquivo, "middleware", {"handle": Fn, "filtro": Filtro}) }
+funct _RegistraRedirect(Object Arquivo, Object Destino) { Registrar(Arquivo, "redirect", {"destino": Destino}) }
+
+# ---------------------------------------------------------------------------
+# Helpers de HTML
+# ---------------------------------------------------------------------------
+
+funct Esc(Object V) { return _Fl_Esc(V) }
+
+# Resposta HTML com Content-Type correto.
+funct RespHtml(Object Corpo, int Status) {
+    return JinkerResponse().send(str(Corpo), Status).header("Content-Type", "text/html; charset=utf-8")
+}
+
+funct ComoHtml(Object V) {
+    if V == Null { return "" }
+    str T = type(V);
+    if T == "str" { return V }
+    if T == "dict" {
+        if V.has("html") { return str(V["html"]) }
+        return json.stringify(V)
+    }
+    if T == "list" { return json.stringify(V) }
+    return str(V)
+}
+
+funct _AnotaErro(Object Onde, Object E) {
+    str Msg = "[" + Onde + "] " + str(E);
+    _Erros.append(Msg);
+    post(Msg)
+}
+
+funct ErroHtml(Object Ctx, Object E) {
+    return "<div class=\"flast-error\"><h1>Erro interno (500)</h1><p>" + Esc(str(E)) + "</p></div>"
+}
+
+funct EmbrulharLayouts(Object Cadeia, Object Ctx, Object Html) {
+    str Atual = Html;
+    int I = len(Cadeia) - 1;
+    while I >= 0 {
+        str Arq = Cadeia[I];
+        F = Pegar(Arq, "layout");
+        if F != Null {
+            Ctx["children"] = Atual;
+            try {
+                Atual = ComoHtml(F["render"](Ctx))
+            } catch (Exception E) {
+                _AnotaErro("layout " + Arq, E);
+                Atual = ErroHtml(Ctx, E)
+            }
+        }
+        I = I - 1
+    }
+    return Atual
+}
+
+funct EmbrulharDocumento(Object Ctx, Object Html) {
+    return _Fl_Documento(Ctx, Html)
+}
+
+# ---------------------------------------------------------------------------
+# Middleware (rodado antes de pagina/route)
+# ---------------------------------------------------------------------------
+
+# Devolve True se pode seguir; False se respondeu/redirecionou/errou.
+funct RodarMiddlewares(Object Rota, Object Ctx) {
+    list Mws = _Fl_MiddlewaresDa(_Rotas, Rota);
+    for each ArqMw in Mws {
+        F = Pegar(ArqMw, "middleware");
+        if F == Null { continue }
+        dict Mw = {"handle": F["handle"], "filtro": F["filtro"]};
+        bool Passou = _Fl_MwAplicar(Mw, Ctx);
+        if Passou == False { return False }
+    }
+    return True
+}
+
+# Resposta imediata para um Ctx que pediu para parar.
+funct RespostaDeParada(Object Ctx) {
+    if _Fl_EhRedirect(Ctx) == True {
+        dict R = Ctx["redirect"];
+        return JinkerResponse().status(int(R["status"])).header("Location", str(R["destino"]))
+    }
+    if _Fl_EhResposta(Ctx) == True { return RespostaDeCtx(Ctx) }
+    if _Fl_EhErro(Ctx) == True { return RespostaDeErroCtx(Ctx) }
+    return Null
+}
+
+# Monta a resposta de um Ctx que pediu `respondido/json`.
+funct RespostaDeCtx(Object Ctx) {
+    dict R = Ctx["resposta"];
+    int Status = int(R.get("status", 200));
+    Corpo = R.get("corpo", "");
+    str T = type(Corpo);
+    if T == "dict" or T == "list" { return JinkerResponse().json(Corpo, Status) }
+    return JinkerResponse().send(str(Corpo), Status)
+}
+
+funct RespostaDeErroCtx(Object Ctx) {
+    dict E = Ctx["error"];
+    int Status = int(E.get("status", 500));
+    str Msg = str(E.get("mensagem", ""));
+    dict Payload = {"error": True, "code": Status, "message": Msg};
+    return JinkerResponse().json(Payload, Status)
+}
+
+# Aplica ao JinkerResponse os headers/cookies do Ctx.
+funct AplicarCabecalhos(Object Resp, Object Ctx) {
+    S = Resp;
+    dict Ho = Ctx.get("headers_out", {});
+    for each K in Ho.keys() {
+        S = S.header(str(K), str(Ho[K]))
+    }
+    list Sc = Ctx.get("set_cookies", []);
+    for each C in Sc {
+        S = S.header("Set-Cookie", str(C))
+    }
+    return S
+}
+
+# ---------------------------------------------------------------------------
+# Renderizacao de pagina
+# ---------------------------------------------------------------------------
+
+funct RenderPagina(Object Rota, Object Ctx) {
+    # 1) middleware
+    bool OkMw = RodarMiddlewares(Rota, Ctx);
+    if OkMw == False {
+        Parada = RespostaDeParada(Ctx);
+        if Parada != Null { return Parada }
+    }
+
+    # 2) o arquivo da pagina (carregado pelo build)
+    Pg = Pegar(Rota["arquivo"], "page");
+    if Pg == Null {
+        _AnotaErro("pagina", "nao carregada: " + Rota["rel"]);
+        str H = "<h1>500 — pagina nao carregada: " + Esc(Rota["rel"]) + "</h1>";
+        return JinkerResponse().send(H, 500).header("Content-Type", "text/html; charset=utf-8")
+    }
+
+    # 3) executa o Render(Ctx)
+    str Html1 = "";
+    bool Falhou = False;
+    str ErrMsg = "";
+    try {
+        Ctx["loading"] = RenderLoading(Rota, Ctx);
+        Html1 = ComoHtml(Pg["render"](Ctx))
+    } catch (Exception E) {
+        Falhou = True;
+        ErrMsg = str(E)
+    }
+
+    # 4) a pagina pode ter pedido redirect/404/erro pelo Ctx
+    if _Fl_EhRedirect(Ctx) == True {
+        dict R = Ctx["redirect"];
+        return JinkerResponse().status(int(R["status"])).header("Location", str(R["destino"]))
+    }
+    if _Fl_EhErro(Ctx) == True { return RenderErro(Rota, Ctx, Ctx["error"]) }
+    if Falhou == True {
+        dict Er = {"status": 500, "mensagem": ErrMsg};
+        return RenderErro(Rota, Ctx, Er)
+    }
+    if _Fl_EhNaoEncontrado(Ctx) == True { return RenderNotFound(Rota, Ctx) }
+
+    # 5) layouts e documento
+    # CSS global: se a pagina/layout nao definiu Ctx["style"], injeta os
+    # /static/*.css encontrados (globals.css primeiro, se existir).
+    if Ctx.get("style", []) == [] {
+        Ctx["style"] = CssGlobais()
+    }
+    list Cadeia = _Fl_LayoutsDa(_Rotas, Rota);
+    str Corpo = EmbrulharLayouts(Cadeia, Ctx, Html1);
+    str Final = EmbrulharDocumento(Ctx, Corpo);
+
+    # 6) resposta
+    int St = int(Ctx.get("status", 200));
+    Resp = RespHtml(Final, St);
+    Resp = AplicarCabecalhos(Resp, Ctx);
+    return Resp
+}
+
+funct RenderLoading(Object Rota, Object Ctx) {
+    if Rota["loading"] == "" { return "" }
+    F = Pegar(Rota["loading"], "loading");
+    if F == Null { return "" }
+    str R = "";
+    try { R = ComoHtml(F["render"](Ctx)) } catch (Exception E) { R = "" }
+    return R
+}
+
+funct RenderErro(Object Rota, Object Ctx, Object Err) {
+    int Status = 500;
+    str Msg = "";
+    str T = type(Err);
+    if T == "dict" {
+        Status = int(Err.get("status", 500));
+        Msg = str(Err.get("mensagem", ""))
+    } else {
+        Msg = str(Err)
+    }
+
+    str HtmlErro = ErroHtml(Ctx, Msg);
+    F = Null;
+    if Rota["error"] != "" { F = Pegar(Rota["error"], "error") }
+    if F != Null {
+        dict Info = {"status": Status, "mensagem": Msg, "error": Msg};
+        try {
+            HtmlErro = ComoHtml(F["render"](Ctx, Info))
+        } catch (Exception E) {
+            HtmlErro = ErroHtml(Ctx, Msg)
+        }
+    }
+
+    list Cadeia = _Fl_LayoutsDa(_Rotas, Rota);
+    str Corpo = EmbrulharLayouts(Cadeia, Ctx, HtmlErro);
+    str Final = EmbrulharDocumento(Ctx, Corpo);
+    Resp = RespHtml(Final, Status);
+    Resp = AplicarCabecalhos(Resp, Ctx);
+    return Resp
+}
+
+funct RenderNotFound(Object Rota, Object Ctx) {
+    str HtmlNf = "<div class=\"flast-notfound\"><h1>404 — Pagina nao encontrada</h1></div>";
+    F = Null;
+    if Rota["notfound"] != "" { F = Pegar(Rota["notfound"], "notfound") }
+    if F != Null {
+        try { HtmlNf = ComoHtml(F["render"](Ctx)) } catch (Exception E) {}
+    }
+    list Cadeia = _Fl_LayoutsDa(_Rotas, Rota);
+    str Corpo = EmbrulharLayouts(Cadeia, Ctx, HtmlNf);
+    str Final = EmbrulharDocumento(Ctx, Corpo);
+    Resp = RespHtml(Final, 404);
+    Resp = AplicarCabecalhos(Resp, Ctx);
+    return Resp
+}
+
+# ---------------------------------------------------------------------------
+# Route handlers (route.pr)
+# ---------------------------------------------------------------------------
+
+funct VerbosDe(Object F) {
+    list Vs = [];
+    if F.has("get") { Vs.append("GET") }
+    if F.has("post") { Vs.append("POST") }
+    if F.has("put") { Vs.append("PUT") }
+    if F.has("patch") { Vs.append("PATCH") }
+    if F.has("delete") { Vs.append("DELETE") }
+    return ",".join(Vs)
+}
+
+funct RenderRota(Object Rota, Object Ctx, Object Verbo) {
+    # middleware
+    bool OkMw = RodarMiddlewares(Rota, Ctx);
+    if OkMw == False {
+        Parada = RespostaDeParada(Ctx);
+        if Parada != Null { return Parada }
+    }
+
+    F = Pegar(Rota["arquivo"], "route");
+    if F == Null {
+        _AnotaErro("route handler", "nao carregado: " + Rota["rel"]);
+        dict Payload = {"error": True, "code": 500, "message": "route handler nao carregado"};
+        return JinkerResponse().json(Payload, 500)
+    }
+
+    str VerboL = Verbo.lower();
+    if F.has(VerboL) == False {
+        dict Payload = {"error": True, "code": 405, "message": "metodo nao permitido: " + Verbo};
+        return JinkerResponse().json(Payload, 405).header("Allow", VerbosDe(F))
+    }
+
+    Ret = Null;
+    try {
+        Ret = F[VerboL](Ctx)
+    } catch (Exception E) {
+        _AnotaErro("route " + Rota["rel"], E);
+        dict Payload = {"error": True, "code": 500, "message": str(E)};
+        return JinkerResponse().json(Payload, 500)
+    }
+
+    if _Fl_EhRedirect(Ctx) == True {
+        dict R = Ctx["redirect"];
+        return JinkerResponse().status(int(R["status"])).header("Location", str(R["destino"]))
+    }
+    if _Fl_EhErro(Ctx) == True { return RespostaDeErroCtx(Ctx) }
+    if _Fl_EhResposta(Ctx) == True { return RespostaDeCtx(Ctx) }
+
+    if Ret == Null { return JinkerResponse().send("", 204) }
+
+    str T = type(Ret);
+    if T == "tuple" { return JinkerResponse().json(Ret[0], int(Ret[1])) }
+    if T == "dict" or T == "list" { return JinkerResponse().json(Ret, 200) }
+    return JinkerResponse().send(str(Ret), 200)
+}
+
+# ---------------------------------------------------------------------------
+# Redirect declarativo: route.301.pr
+# ---------------------------------------------------------------------------
+
+funct RenderRedirect(Object Rota, Object Ctx) {
+    F = Pegar(Rota["arquivo"], "redirect");
+    str Destino = "/";
+    if F != Null { Destino = str(F["destino"]) }
+    str V = Rota["verbo"].lower();
+    int St = 307;
+    if V == "301" or V == "permanent" { St = 301 }
+    elif V == "302" or V == "temporary" { St = 302 }
+    elif V == "308" { St = 308 }
+    elif V == "307" { St = 307 }
+    elif V != "" { St = int(V) }
+    return JinkerResponse().status(St).header("Location", Destino)
+}
+
+# ---------------------------------------------------------------------------
+# Handler universal (fallback do jinker): casa a URL no router do Flast
+# ---------------------------------------------------------------------------
+
+funct NormalizaPath(Object P) {
+    str R = str(P);
+    while R.find("//") >= 0 { R = R.replace("//", "/") }
+    while len(R) > 1 and R.endswith("/") { R = R[0:len(R) - 1] }
+    if R == "" { return "/" }
+    if R.startswith("/") == False { R = "/" + R }
+    return R
+}
+
+funct Despachar(Object Path, Object Metodo) {
+    str Url = NormalizaPath(Path);
+
+    # /static/... : assets (CSS, JS, imagens).  O jinker serviria da pasta
+    # `static/` sozinho, mas o catch-all do Flast casaria antes; entao
+    # servimos aqui.
+    if Url.startswith("/static/") { return ServirStatic(Url) }
+
+    Achou = Null;
+    if Achou == Null { Achou = _Fl_Achar(_Rotas, Url, "page") }
+    if Achou == Null { Achou = _Fl_Achar(_Rotas, Url, "route") }
+    if Achou == Null { Achou = _Fl_Achar(_Rotas, Url, "redirect") }
+
+    if Achou == Null { return Pagina404(Url) }
+
+    dict Rota = Achou["rota"];
+    dict Params = Achou["params"];
+
+    CorpoJson = Null;
+    try { CorpoJson = request.get_json() } catch (Exception E) { CorpoJson = Null }
+    dict Ctx = _Fl_CtxMontar(request, Params, CorpoJson);
+
+    str Tipo = Rota["tipo"];
+    if Tipo == "page" {
+        if Metodo != "GET" and Metodo != "HEAD" {
+            dict Payload = {"error": True, "code": 405, "message": "metodo invalido: " + Metodo + " " + Url};
+            return JinkerResponse().json(Payload, 405).header("Allow", "GET, HEAD")
+        }
+        return RenderPagina(Rota, Ctx)
+    }
+    if Tipo == "route" { return RenderRota(Rota, Ctx, Metodo) }
+    if Tipo == "redirect" { return RenderRedirect(Rota, Ctx) }
+    return Pagina404(Url)
+}
+
+funct Pagina404(Object Url) {
+    Nr = _Fl_AcharNotFound(_Rotas, Url);
+    if Nr == Null { Nr = _Fl_AcharNotFoundGlobal(_Rotas) }
+    if Nr != Null {
+        CorpoNull = Null;
+        dict Ctx = _Fl_CtxMontar(request, {}, CorpoNull);
+        Ctx["status"] = 404;
+        return RenderNotFound(Nr, Ctx)
+    }
+    str H = "<h1>404 — nao encontrado: " + Esc(Url) + "</h1>";
+    return JinkerResponse().send(H, 404).header("Content-Type", "text/html; charset=utf-8")
+}
+
+# ---------------------------------------------------------------------------
+# Registro das rotas no jinker
+# ---------------------------------------------------------------------------
+
+funct HandlerFallback() {
+    try {
+        return Despachar(str(request.path), str(request.method))
+    } catch (Exception E) {
+        post("[flast] ERRO no handler: " + str(E))
+        return JinkerResponse().send("Flast internal error: " + str(E), 500)
+    }
+}
+
+funct RegistrarNoJinker(Object App) {
+    # O jinker so casa um path param por nivel e nao tem catch-all.  O Flast
+    # registra o fallback em varios niveis para cobrir qualquer profundidade
+    # e casa a URL inteira no proprio router:
+    #   /                -> raiz
+    #   /<a1>            -> 1 segmento
+    #   /<a1>/<a2>       -> 2 segmentos
+    #   /<a1>/<a2>/<a3>  -> 3 segmentos
+    # O que nao casar por nivel e resolvido por Despachar (que casa no
+    # router do Flast), inclusive catch-all e dinamico.
+    App.get("/").register(HandlerFallback);
+    App.post("/").register(HandlerFallback);
+    App.put("/").register(HandlerFallback);
+    App.patch("/").register(HandlerFallback);
+    App.delete("/").register(HandlerFallback);
+
+    App.get("/<a1>").register(HandlerFallback);
+    App.post("/<a1>").register(HandlerFallback);
+    App.put("/<a1>").register(HandlerFallback);
+    App.patch("/<a1>").register(HandlerFallback);
+    App.delete("/<a1>").register(HandlerFallback);
+
+    App.get("/<a1>/<a2>").register(HandlerFallback);
+    App.post("/<a1>/<a2>").register(HandlerFallback);
+    App.put("/<a1>/<a2>").register(HandlerFallback);
+    App.patch("/<a1>/<a2>").register(HandlerFallback);
+    App.delete("/<a1>/<a2>").register(HandlerFallback);
+
+    App.get("/<a1>/<a2>/<a3>").register(HandlerFallback);
+    App.post("/<a1>/<a2>/<a3>").register(HandlerFallback);
+    App.put("/<a1>/<a2>/<a3>").register(HandlerFallback);
+    App.patch("/<a1>/<a2>/<a3>").register(HandlerFallback);
+    App.delete("/<a1>/<a2>/<a3>").register(HandlerFallback);
+
+    App.get("/<a1>/<a2>/<a3>/<a4>").register(HandlerFallback);
+    App.post("/<a1>/<a2>/<a3>/<a4>").register(HandlerFallback);
+    App.put("/<a1>/<a2>/<a3>/<a4>").register(HandlerFallback);
+    App.patch("/<a1>/<a2>/<a3>/<a4>").register(HandlerFallback);
+    App.delete("/<a1>/<a2>/<a3>/<a4>").register(HandlerFallback);
+
+    App.get("/<a1>/<a2>/<a3>/<a4>/<a5>").register(HandlerFallback);
+    App.post("/<a1>/<a2>/<a3>/<a4>/<a5>").register(HandlerFallback);
+    App.put("/<a1>/<a2>/<a3>/<a4>/<a5>").register(HandlerFallback);
+    App.patch("/<a1>/<a2>/<a3>/<a4>/<a5>").register(HandlerFallback);
+    App.delete("/<a1>/<a2>/<a3>/<a4>/<a5>").register(HandlerFallback);
+
+    App.get("/<a1>/<a2>/<a3>/<a4>/<a5>/<a6>").register(HandlerFallback);
+    App.post("/<a1>/<a2>/<a3>/<a4>/<a5>/<a6>").register(HandlerFallback);
+    App.put("/<a1>/<a2>/<a3>/<a4>/<a5>/<a6>").register(HandlerFallback);
+    App.patch("/<a1>/<a2>/<a3>/<a4>/<a5>/<a6>").register(HandlerFallback);
+    App.delete("/<a1>/<a2>/<a3>/<a4>/<a5>/<a6>").register(HandlerFallback);
+
+    App.get("/<a1>/<a2>/<a3>/<a4>/<a5>/<a6>/<a7>").register(HandlerFallback);
+    App.post("/<a1>/<a2>/<a3>/<a4>/<a5>/<a6>/<a7>").register(HandlerFallback);
+    App.put("/<a1>/<a2>/<a3>/<a4>/<a5>/<a6>/<a7>").register(HandlerFallback);
+    App.patch("/<a1>/<a2>/<a3>/<a4>/<a5>/<a6>/<a7>").register(HandlerFallback);
+    App.delete("/<a1>/<a2>/<a3>/<a4>/<a5>/<a6>/<a7>").register(HandlerFallback);
+
+    App.get("/<a1>/<a2>/<a3>/<a4>/<a5>/<a6>/<a7>/<a8>").register(HandlerFallback);
+    App.post("/<a1>/<a2>/<a3>/<a4>/<a5>/<a6>/<a7>/<a8>").register(HandlerFallback);
+    App.put("/<a1>/<a2>/<a3>/<a4>/<a5>/<a6>/<a7>/<a8>").register(HandlerFallback);
+    App.patch("/<a1>/<a2>/<a3>/<a4>/<a5>/<a6>/<a7>/<a8>").register(HandlerFallback);
+    App.delete("/<a1>/<a2>/<a3>/<a4>/<a5>/<a6>/<a7>/<a8>").register(HandlerFallback);
+
+    return True
+}
+
+# ---------------------------------------------------------------------------
+# Run(): carrega os modulos gerados pelo build e sobe o servidor
+# ---------------------------------------------------------------------------
+
+funct Run() {
+    # o arquivo flast.carregadores.pr (gerado pelo build) registra cada
+    # page/route/layout/... em _Registro chamando as funcoes _Registra*.
+    # IMPORTANTE: import dentro de funct nao e aceito pelo parser; por isso
+    # o import fica no topo deste modulo (ver `import './flast.carregadores'`
+    # no arquivo principal do projeto), e aqui so montamos e subimos.
+    _Rotas = _Fl_Montar(_AppDir);
+    RegistrarNoJinker(_App);
+
+    int Porta = int(os.getenv("FLAST_PORT", "3000"));
+    str Host = os.getenv("FLAST_HOST", "127.0.0.1");
+    _App(debug=_Debug, host=Host, port=Porta);
+    return Null
+}
+
+funct Serve() {
+    return Run()
+}
+
+funct Info() {
+    list Linhas = [];
+    Linhas.append("Flast — app_dir: " + _AppDir);
+    Linhas.append("  rotas (" + str(len(_Rotas)) + "):");
+    for each R in _Rotas {
+        Linhas.append("    " + R["tipo"] + " " + R["url"] + "  (" + R["rel"] + ")")
+    }
+    return Linhas
+}
+
+# ---------------------------------------------------------------------------
+# Static (assets: CSS, JS, imagens) em `static/` ao lado do .pr
+# ---------------------------------------------------------------------------
+
+funct MimeDe(str Nome) {
+    str N = Nome.lower();
+    if N.endswith(".css") { return "text/css; charset=utf-8" }
+    if N.endswith(".js") { return "application/javascript; charset=utf-8" }
+    if N.endswith(".json") { return "application/json; charset=utf-8" }
+    if N.endswith(".html") { return "text/html; charset=utf-8" }
+    if N.endswith(".svg") { return "image/svg+xml" }
+    if N.endswith(".png") { return "image/png" }
+    if N.endswith(".jpg") { return "image/jpeg" }
+    if N.endswith(".jpeg") { return "image/jpeg" }
+    if N.endswith(".gif") { return "image/gif" }
+    if N.endswith(".ico") { return "image/x-icon" }
+    if N.endswith(".txt") { return "text/plain; charset=utf-8" }
+    return "application/octet-stream"
+}
+
+funct ServirStatic(str Url) {
+    # /static/app.css -> <base>/static/app.css
+    str Rel = Url[8:];
+    # bloqueia traversal
+    if Rel.find("..") >= 0 {
+        return JinkerResponse().send("400", 400)
+    }
+    str Arq = _Base + "/static/" + Rel;
+    if os.isfile(Arq) == False {
+        return JinkerResponse().send("404 — static nao encontrado: " + Rel, 404).header("Content-Type", "text/plain; charset=utf-8")
+    }
+    str Conteudo = os.readFile(Arq);
+    return JinkerResponse().send(Conteudo, 200).header("Content-Type", MimeDe(Rel))
+}
+
+# Lista os CSS de `static/` (para o head).  Inclui `globals.css` primeiro.
+funct CssGlobais() {
+    list Saida = [];
+    str Dir = _Base + "/static";
+    if os.isdir(Dir) == False { return Saida }
+    list Itens = os.ls(Dir);
+    for each It in Itens {
+        if It["type"] != "file" { continue }
+        str N = It["name"];
+        if N.endswith(".css") { Saida.append("/static/" + N) }
+    }
+    return Saida
+}

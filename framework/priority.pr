@@ -1,0 +1,189 @@
+# Flast — Priority (tabela de prioridades de componente / tag)
+#
+# Mesmo espirito de "evaluate precedence" de CSS e da resolucao de tags do
+# React/DOM: quando dois componentes ou tags co-existem no mesmo escopo,
+# QUAL vence?
+#
+# A tabela abaixo define a prioridade numerica (menor = mais forte).  Ela
+# e consultada por `Priority.Resolver` para escolher o componente vencedor
+# quando a pagina registra mais de um candidato (ex.: um `Titulo` de
+# `components.pr` vs um `Titulo` de `app/layout.pr`).
+#
+#   PRIORIDADE          VALOR   EXEMPLO
+#   ------------------  -----   ------------------------------------------
+#   component-override    1      componente definido no segmento vence o
+#                                herdado do segmento pai (como CSS
+#                                "mais perto do elemento vence")
+#   component-local       2      componente declarado no proprio page.pr
+#   component-import      3      componente importado de outro modulo
+#   tag-structural        4      tag estrutural do documento:
+#                                html, head, body, meta, link, script, title
+#   tag-layout            5      tags do layout (header, nav, main, footer)
+#   tag-semantic          6      section, article, aside, h1..h6, p
+#   tag-inline            7      span, a, strong, em, code, small
+#   tag-generic           8      div, ul, ol, li, table, form, button
+#
+# O CSS tem precedencia propria (specificity): id(100) > classe(10) >
+# tag(1); empate: ordem de declaracao (o ultimo vence).  O Flast oferece
+# `Priority.CssSpec` e `Priority.CssOrdenar` para ordenar regras nesse
+# criterio (o `styles.css` e emitido na ordem resultante).
+
+# Nome canonico da prioridade
+funct Definir(str Nome) {
+    int N = 8;
+    if Nome == "component-override" { N = 1 }
+    elif Nome == "component-local" { N = 2 }
+    elif Nome == "component-import" { N = 3 }
+    elif Nome == "tag-structural" { N = 4 }
+    elif Nome == "tag-layout" { N = 5 }
+    elif Nome == "tag-semantic" { N = 6 }
+    elif Nome == "tag-inline" { N = 7 }
+    elif Nome == "tag-generic" { N = 8 }
+    return N
+}
+
+# Prioridade de uma tag HTML (retorna 1 = mais forte ... 8 = mais fraco)
+funct DaTag(str Tag) {
+    str T = Tag.lower();
+    list Estrutura = ["html", "head", "body", "meta", "link", "script", "style", "title"];
+    list Layout = ["header", "nav", "main", "footer"];
+    list Semantica = ["section", "article", "aside", "h1", "h2", "h3", "h4", "h5", "h6", "p", "ul", "ol", "li", "table", "thead", "tbody", "tr", "th", "td", "form", "button", "input", "label", "select", "textarea"];
+    list Inline = ["span", "a", "strong", "em", "b", "i", "code", "small", "mark", "img", "br", "hr"];
+    for each X in Estrutura { if T == X { return 4 } }
+    for each X in Layout { if T == X { return 5 } }
+    for each X in Semantica { if T == X { return 6 } }
+    for each X in Inline { if T == X { return 7 } }
+    return 8
+}
+
+# Escolhe o vencedor entre candidatos:
+#   Lista = [ {"nome": "Titulo", "origem": "override"|"local"|"import", "comp": funct}, ... ]
+# Devolve o dict vencedor (prioridade menor, depois o de origem mais
+# especifica: override > local > import; empate: ultimo declarado).
+funct Resolver(Object Lista) {
+    Melhor = Null;
+    int MelhorP = 999;
+    int MelhorOrdem = -1;
+    int I = 0;
+    for each C in Lista {
+        str Origem = str(C.get("origem", "import"));
+        int P = 3;
+        if Origem == "override" { P = 1 }
+        elif Origem == "local" { P = 2 }
+        if P < MelhorP or (P == MelhorP and I > MelhorOrdem) {
+            Melhor = C;
+            MelhorP = P;
+            MelhorOrdem = I
+        }
+        I = I + 1
+    }
+    return Melhor
+}
+
+# ---------------------------------------------------------------------------
+# CSS: specificity e ordenacao de regras
+# ---------------------------------------------------------------------------
+#
+# Regra = {"seletor": "...", "corpo": "...", "ordem": N}
+# Specificity: #id = 100, .classe / [attr] / :pseudo = 10, tag = 1.
+# A lista e ordenada do mais fraco (primeiro, sobreposto) ao mais forte
+# (ultimo, vence) — a mesma cascata do navegador.
+
+funct CssSpec(str Seletor) {
+    # remove pseudo-elemento :: antes (conta como tag)
+    str S = Seletor;
+    int Pseudo = S.find("::");
+    if Pseudo >= 0 { S = S[0:Pseudo] }
+    int NIds = 0;
+    int NClasses = 0;
+    int NTags = 0;
+    str Atual = "";
+    # percorre caractere a caractere
+    int I = 0;
+    while I < len(S) {
+        str Ch = S[I];
+        if Ch == "#" {
+            NIds = NIds + 1;
+            I = I + 1;
+            Atual = "id";
+            continue
+        }
+        if Ch == "." {
+            NClasses = NClasses + 1;
+            I = I + 1;
+            Atual = "classe";
+            continue
+        }
+        if Ch == "[" or Ch == ":" {
+            NClasses = NClasses + 1;
+            Atual = "attr";
+            # pula ate fechar ] ou ident
+            while I < len(S) {
+                str C2 = S[I];
+                if C2 == "]" { I = I + 1; break }
+                if C2 == " " or C2 == ">" or C2 == "+" or C2 == "~" { break }
+                I = I + 1
+            }
+            continue
+        }
+        if Ch == " " or Ch == ">" or Ch == "+" or Ch == "~" or Ch == "," {
+            Atual = "";
+            I = I + 1;
+            continue
+        }
+        # bracketing de palavra: se estamos fora de id/classe, conta tag
+        if Atual == "" {
+            NTags = NTags + 1;
+            Atual = "tag"
+        }
+        if Atual == "id" or Atual == "classe" { I = I + 1; continue }
+        if Atual == "tag" { I = I + 1; continue }
+        I = I + 1
+    }
+    return NIds * 100 + NClasses * 10 + NTags
+}
+
+# Retorna 1 se A deve vir ANTES de B na cascata (specificity menor primeiro,
+# empate: `ordem` menor primeiro).
+funct CssAntesDe(Object A, Object B) {
+    int Sa = CssSpec(str(A["seletor"]));
+    int Sb = CssSpec(str(B["seletor"]));
+    if Sa < Sb { return 1 }
+    if Sa > Sb { return 0 }
+    int Oa = int(A.get("ordem", 0));
+    int Ob = int(B.get("ordem", 0));
+    if Oa <= Ob { return 1 }
+    return 0
+}
+
+# Ordena (insertion sort) a lista de regras na ordem da cascata.
+funct CssOrdenar(Object Regras) {
+    list Saida = [];
+    for each R in Regras { Saida.append(R) }
+    int I = 1;
+    while I < len(Saida) {
+        dict Atual = Saida[I];
+        int J = I - 1;
+        while J >= 0 {
+            if CssAntesDe(Atual, Saida[J]) == 1 {
+                Saida[J + 1] = Saida[J];
+                J = J - 1
+            } else {
+                break
+            }
+        }
+        Saida[J + 1] = Atual;
+        I = I + 1
+    }
+    return Saida
+}
+
+# Junta regras em texto CSS final: ".a { color: red }"
+funct CssTexto(Object Regras) {
+    list Ordenadas = CssOrdenar(Regras);
+    str S = "";
+    for each R in Ordenadas {
+        S = S + str(R["seletor"]) + " { " + str(R["corpo"]) + " }\n"
+    }
+    return S
+}

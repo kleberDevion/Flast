@@ -1,0 +1,83 @@
+# Flast — Css
+#
+# Suporte a CSS no Flast:
+#
+# 1. ARQUIVOS .css no projeto (`app/globals.css`, `app/**/*.css`) sao
+#    servidos em `/static/...` e injetados automaticamente no <head> pelo
+#    `Documento` (ver `ListarCss`).  Basta criar um `globals.css` na raiz do
+#    projeto ou um `.css` num segmento; a cascata segue a ordem de
+#    especificidade (framework/priority.pr: `CssOrdenar`).
+#
+# 2. ESTILO INLINE: `CssEstilo({"color": "red", "font-size": "14px"})`
+#    devolve `color:red; font-size:14px` para usar em `style="..."`.
+#    (Aceita dict -> vira declarações; `CssInline(dict)` = idem)
+#
+# 3. REGRAS PROGRAMATICAS: `CssRegra(".botao", "color:red")` -> string
+#    `.botao { color:red }`; `CssSheet(lista_de_regras)` junta ordenado
+#    pela cascata (specificity da prioridade de seletor).
+#
+# 4. `CssTag` (helper de classe): `Classe` de component.pr ja faz
+#    className condicional.
+#
+# Os estilos coletados pelas paginas ficam em `Ctx["style"]` (lista de
+# hrefs) — o `Documento` emite <link rel="stylesheet"> para cada um.
+# Para CSS "inline" via <style>, use `CssStyleTag(css)` no seu HTML.
+
+# Emite um <style> com o CSS dado.
+funct StyleTag(str Css) {
+    return "<style>\n" + Css + "\n</style>"
+}
+
+# dict -> declarações CSS: {"color": "red", "padding": "8px 12px"}
+funct Estilo(Props) {
+    str S = "";
+    if Props == Null { return S }
+    for each K in Props.keys() {
+        V = Props[K];
+        if V == Null { continue }
+        str Nome = str(K);
+        S = S + Nome + ":" + str(V) + ";"
+    }
+    return S
+}
+
+# Cria o atributo style="..." completo (com escape).
+funct StyleAttr(Props) {
+    str E = Estilo(Props);
+    if E == "" { return "" }
+    return " style=\"" + E + "\""
+}
+
+# Uma regra CSS: CssRegra(".btn", "color:red;padding:4px")
+funct Regra(str Seletor, str Corpo) {
+    return {"seletor": Seletor, "corpo": Corpo, "ordem": 0}
+}
+
+# Junta regras num texto CSS, respeitando a cascata (specificity).
+funct Sheet(Object Regras) {
+    str S = "";
+    int I = 0;
+    for each R in Regras { R["ordem"] = I; I = I + 1 }
+    for each R in Regras {
+        S = S + str(R["seletor"]) + " { " + str(R["corpo"]) + " }\n"
+    }
+    return S
+}
+
+# Converte seletor -> priority (usa o mesmo calculo de priority.pr)
+funct Spec(str Seletor) {
+    int NIds = 0;
+    int NClasse = 0;
+    int NTags = 0;
+    int I = 0;
+    str Atual = "";
+    while I < len(Seletor) {
+        str Ch = Seletor[I];
+        if Ch == "#" { NIds = NIds + 1; I = I + 1; Atual = "id"; continue }
+        if Ch == "." { NClasse = NClasse + 1; I = I + 1; Atual = "classe"; continue }
+        if Ch == " " or Ch == ">" or Ch == "+" or Ch == "~" or Ch == "," { Atual = ""; I = I + 1; continue }
+        if Atual == "" { NTags = NTags + 1; Atual = "tag" }
+        I = I + 1
+    }
+    return NIds * 100 + NClasse * 10 + NTags
+}

@@ -1,0 +1,179 @@
+from './html' import Esc
+
+# Flast — Jsx (tags em sintaxe Jinga, sem `type(x) == "str"` no seu codigo)
+#
+# O parser da linguagem nao tem JSX (`<div>` da SyntaxError).  O Flast
+# oferece o equivalente em sintaxe Jinga: uma funct por tag HTML em
+# `framework/tags.pr` + a funct generica `Tag`.
+#
+#   import { Div, H1, P, A } from './framework/tags'
+#
+#   funct Render(dict Ctx) {
+#       return Div({"class": "pagina"},
+#           H1("Ola, " + Ctx["params"].get("Id", "")),
+#           P("Bem-vindo"),
+#           A({"href": "/sobre"}, "Sobre")
+#       )
+#   }
+#
+# O que conta como "filho" (children) NAO precisa de teste de tipo no seu
+# codigo: strings, numeros, bool, Null, listas (aninhadas), dicts com
+# "html" e o resultado de outra tag/componente sao todos aceitos e
+# concatenados.  `Filhos(...)` achata tudo.
+#
+# Equivalencias:
+#   JSX                         Flast (Jinga)
+#   --------------------------  ---------------------------------------
+#   <div className="a">x</div>  Div({"class": "a"}, "x")
+#   <h1>{titulo}</h1>           H1(Titulo)              (string direto)
+#   <A href="/x">ir</A>         A({"href": "/x"}, "ir")
+#   <>{a}{b}</>                 Fragmento(a, b)
+#   {lista.map(...)}            ParaCada(Lista, funct(It) { ... })
+#   cond ? <p/> : null          Se(cond, P("sim"), Null)
+#
+# O atributo `class` e aceito tanto como "class" quanto "className" (vira
+# "class"); booleanos True viram atributo sem valor; Null/False somem.
+
+# Achata qualquer valor para texto HTML.
+#   str            -> ele mesmo
+#   int / flo      -> str()
+#   bool           -> "" (True/False nao viram texto solto)
+#   Null           -> ""
+#   list           -> concatena os itens achatados
+#   dict           -> se tiver "html" usa; senao str()
+#   funct          -> chama sem argumentos e achata o retorno
+#   outro          -> str()
+funct Filhos(Valor) {
+    if Valor == Null { return "" }
+    str T = type(Valor);
+    if T == "str" { return Valor }
+    if T == "list" {
+        str S = "";
+        for each V in Valor { S = S + Filhos(V) }
+        return S
+    }
+    if T == "dict" {
+        if Valor.has("html") { return Filhos(Valor["html"]) }
+        return str(Valor)
+    }
+    if T == "bool" { return "" }
+    if T == "int" or T == "flo" { return str(Valor) }
+    if T == "funct" { return Filhos(Valor()) }
+    return str(Valor)
+}
+
+# Converte o dict de props em atributos HTML.  `className` vira `class`.
+# `key` e `children` sao especiais e nao saem como atributo.
+funct PropsHtml(Props) {
+    str S = "";
+    if Props == Null { return S }
+    for each K in Props.keys() {
+        str Nome = str(K);
+        if Nome == "key" or Nome == "children" { continue }
+        if Nome == "className" { Nome = "class" }
+        if Nome == "htmlFor" { Nome = "for" }
+        V = Props[K];
+        if V == Null { continue }
+        if V == False { continue }
+        if V == True { S = S + " " + Nome; continue }
+        S = S + " " + Nome + "=\"" + Esc(str(V)) + "\""
+    }
+    return S
+}
+
+# Tag generica: Tag("div", {"class": "a"}, filho1, filho2, ...)
+# Tambem aceita Tag("div", filho1, filho2) — se o 2o argumento nao for dict,
+# ele e tratado como filho (props = {}).
+funct Tag(str Nome, Props, Filho1) {
+    dict P = {};
+    str FilhosTexto = "";
+    if type(Props) == "dict" {
+        P = Props;
+        FilhosTexto = Filhos(Filho1)
+    } else {
+        # 2o arg nao e props: vira o primeiro filho
+        FilhosTexto = Filhos(Props) + Filhos(Filho1)
+    }
+    # filhos vindos dentro de P["children"]
+    if P.has("children") { FilhosTexto = Filhos(P["children"]) + FilhosTexto }
+    # tags void (sem fechamento)
+    list Void = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"];
+    for each V in Void {
+        if Nome.lower() == V {
+            return "<" + Nome + PropsHtml(P) + ">"
+        }
+    }
+    return "<" + Nome + PropsHtml(P) + ">" + FilhosTexto + "</" + Nome + ">"
+}
+
+# Fragmento: junta varios filhos sem tag em volta (o `<>...</>` do JSX).
+funct Fragmento(Filho1, Filho2) {
+    return Filhos(Filho1) + Filhos(Filho2)
+}
+
+# Renderiza uma lista: ParaCada(Lista, funct(It, I) { ... }) — I e opcional
+# (key = indice).  O retorno de cada chamada e achatado por Filhos.
+funct ParaCada(Lista, Funcao) {
+    list Saida = [];
+    int I = 0;
+    for each It in Lista {
+        Saida.append(Funcao(It));
+        I = I + 1
+    }
+    return Filhos(Saida)
+}
+
+# Condicional: Se(Cond, HtmlVerdadeiro, HtmlFalso)
+funct Se(bool Cond, Verdadeiro, Falso) {
+    if Cond == True { return Filhos(Verdadeiro) }
+    return Filhos(Falso)
+}
+
+# Componente com props: Componente(Funcao, Props, Filho1, ...) — children
+# vao no Props["children"].
+funct Componente(Funcao, Props, Filho1) {
+    dict P = {};
+    if type(Props) == "dict" { P = Props }
+    str Kids = Filhos(Filho1);
+    if P.has("children") { Kids = Filhos(P["children"]) + Kids }
+    P["children"] = Kids;
+    return Funcao(P)
+}
+
+# ---------------------------------------------------------------------------
+# Alvos do TRANSPILADOR de JSX (tools/flast-jsx.py)
+# ---------------------------------------------------------------------------
+#
+# O transpilador troca `<Div class="x">{nome}</Div>` por
+# `_JsxTag("div", {"class": "x"}, [nome])`, `<Titulo texto="Ola"/>` por
+# `_JsxComp(Titulo, {"texto": "Ola"}, [])` e `<>...</>` por `_JsxFrag([...])`.
+# As paginas importam estes nomes de `framework/jsx`:
+#
+#   from './framework/jsx' import _JsxTag, _JsxComp, _JsxFrag, _JsxSpread
+
+# _JsxTag("div", props, [filhos...]) — props pode ser Null
+funct _JsxTag(str Nome, Props, Object FilhosLista) {
+    str Html = Filhos(FilhosLista);
+    return Tag(Nome, Props, Html)
+}
+
+# _JsxComp(Comp, props, [filhos...]) — componente (funct(props) -> html/str)
+funct _JsxComp(Comp, Props, Object FilhosLista) {
+    dict P = {};
+    if type(Props) == "dict" { P = Props }
+    P["children"] = Filhos(FilhosLista);
+    return Comp(P)
+}
+
+# _JsxFrag([filhos...])
+funct _JsxFrag(Object FilhosLista) {
+    return Filhos(FilhosLista)
+}
+
+# _JsxSpread(props, dictExtra) — {...spread} em atributos
+funct _JsxSpread(Props, Extra) {
+    dict Saida = {};
+    if Props != Null { for each K in Props.keys() { Saida[K] = Props[K] } }
+    if Extra != Null { for each K in Extra.keys() { Saida[K] = Extra[K] } }
+    return Saida
+}

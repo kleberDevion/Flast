@@ -1,0 +1,4 @@
+funct Render(Ctx) {
+    raise RuntimeError("boom!");
+    return "nunca"
+}
