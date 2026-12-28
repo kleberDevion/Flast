@@ -1,6 +1,6 @@
 # Flast — LSP para .fhx (Language Server Protocol, JSON-RPC sobre stdio)
 #
-# Uso: o editor inicia `jinga tools/flast-lsp.pr` e fala LSP por stdin/stdout.
+# Uso: o editor inicia `jinga Flast/flast-lsp.pr` e fala LSP por stdin/stdout.
 # Suporta: initialize, shutdown, exit, didOpen/didChange/didClose,
 # completion, hover, diagnostics (tag JSX nao fechada), documentSymbol,
 # definition.

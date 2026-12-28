@@ -1,53 +1,72 @@
 {
-  "name": "flast-fhx",
-  "displayName": "Flast FHX",
-  "description": "Flast: syntax highlighting e LSP para arquivos .fhx (JSX do Jinga).",
-  "version": "0.2.0",
-  "publisher": "kleberdevion",
-  "engines": {
-    "vscode": "^1.75.0"
-  },
-  "categories": [
-    "Programming Languages"
-  ],
-  "main": "./src/extension.js",
-  "activationEvents": [
-    "onLanguage:fhx",
-    "workspaceContains:**/*.fhx"
-  ],
-  "contributes": {
-    "languages": [
-      {
-        "id": "fhx",
-        "aliases": ["FHX"],
-        "extensions": [".fhx"],
-        "configuration": "./language-configuration.json"
-      }
+ "name": "flast-fhx",
+ "displayName": "Flast FHX",
+ "description": "Flast: syntax highlighting e LSP para arquivos .fhx (JSX do Jinga).",
+ "version": "0.2.0",
+ "publisher": "KleberSantanadeOliveira",
+ "author": {
+  "name": "KleberSantanadeOliveira"
+ },
+ "engines": {
+  "vscode": "^1.75.0"
+ },
+ "categories": [
+  "Programming Languages"
+ ],
+ "main": "./src/extension.js",
+ "activationEvents": [
+  "onLanguage:fhx",
+  "onStartupFinished"
+ ],
+ "contributes": {
+  "languages": [
+   {
+    "id": "fhx",
+    "aliases": [
+     "FHX"
     ],
-    "grammars": [
-      {
-        "language": "fhx",
-        "scopeName": "source.fhx",
-        "path": "./syntaxes/fhx.tmLanguage.json"
-      }
+    "extensions": [
+     ".fhx"
     ],
-    "configuration": {
-      "title": "Flast",
-      "properties": {
-        "flast.jinga": {
-          "type": "string",
-          "default": "jinga",
-          "description": "Binário do Jinga (pool/jinga) usado para rodar o LSP."
-        },
-        "flast.lsp": {
-          "type": "string",
-          "default": "",
-          "description": "Caminho do flast-lsp.pr. Vazio = o que vem embutido na extensão."
-        }
-      }
+    "configuration": "./language-configuration.json",
+    "icon": {
+     "light": "./images/fhx.png",
+     "dark": "./images/fhx.png"
     }
+   }
+  ],
+  "grammars": [
+   {
+    "language": "fhx",
+    "scopeName": "source.fhx",
+    "path": "./syntaxes/fhx.tmLanguage.json"
+   }
+  ],
+  "configuration": {
+   "title": "Flast",
+   "properties": {
+    "flast.jinga": {
+     "type": "string",
+     "default": "jinga",
+     "description": "Binário do Jinga (pool/jinga) usado para rodar o LSP."
+    },
+    "flast.lsp": {
+     "type": "string",
+     "default": "",
+     "description": "Caminho do flast-lsp.pr. Vazio = o que vem embutido na extensão."
+    }
+   }
   },
-  "dependencies": {
-    "vscode-languageclient": "^8.1.0"
-  }
+  "fileIconThemes": [
+   {
+    "id": "flast-icons",
+    "label": "Flast Icons",
+    "path": "./file-icons.json"
+   }
+  ]
+ },
+ "dependencies": {
+  "vscode-languageclient": "^8.1.0"
+ },
+ "icon": "images/icon.png"
 }

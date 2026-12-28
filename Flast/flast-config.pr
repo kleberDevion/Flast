@@ -1,0 +1,67 @@
+# Flast — leitura do `project.config.flast`
+#
+# Arquivo no estilo do package.json do Next, mas com a escada "pai:filho"
+# da linguagem Jinga:
+#
+#   name: centralmk
+#   scripts:
+#     dev: jinga main.pr
+#     build: jinga Flast/flast-build.pr .
+#   bin:
+#     flast-build: Flast/flast-build.pr
+#
+# Devolve um dict com chaves de primeiro nivel; o valor e str (folha) ou
+# dict (bloco).  Linhas em branco e comecando com `#` sao ignoradas.
+import os
+
+funct SemIndent(str L) {
+    int I = 0;
+    while I < len(L) and (L[I] == " " or L[I] == "\t") { I = I + 1 }
+    return I
+}
+
+# Le o arquivo e devolve o dict.  Devolve {} se o arquivo nao existe.
+funct Ler(ProjAbs) {
+    str Arq = ProjAbs + "/project.config.flast";
+    if os.exists(Arq) == False { return {} }
+    str Txt = os.readFile(Arq);
+    list Linhas = Txt.split("\n");
+    dict Root = {};
+    list Pilha = [];      # cada item: [indent, dict]
+    Pilha.append([-1, Root]);
+    for each L in Linhas {
+        str T = L.rstrip();
+        if T.strip() == "" { continue }
+        if T.strip().startswith("#") { continue }
+        int Ind = SemIndent(T);
+        str Corpo = T[Ind:];
+        int C = Corpo.find(":");
+        if C < 0 { continue }
+        str Chave = Corpo[0:C].strip();
+        str Val = Corpo[C + 1:].strip();
+        while len(Pilha) > 1 and Pilha[len(Pilha) - 1][0] >= Ind { Pilha.pop() }
+        dict Pai = Pilha[len(Pilha) - 1][1];
+        if Val == "" {
+            dict Filho = {};
+            Pai[Chave] = Filho;
+            Pilha.append([Ind, Filho]);
+        } else {
+            Pai[Chave] = Val;
+        }
+    }
+    return Root
+}
+
+# Acesso seguro a chave aninhada: Pegar(Cfg, "bin.flast-build", padrao)
+funct Pegar(Config, str Caminho, str Padrao) {
+    dict D = Config;
+    list Parts = Caminho.split(".");
+    for each P in Parts {
+        if type(D) != "dict" { return Padrao }
+        if D.has(P) == False { return Padrao }
+        V = D[P];
+        if type(V) == "dict" { D = V }
+        else { return str(V) }
+    }
+    return Padrao
+}

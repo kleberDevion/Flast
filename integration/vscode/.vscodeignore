@@ -5,3 +5,5 @@
 !src/**
 !server/**
 !README.md
+!images/**
+!file-icons.json

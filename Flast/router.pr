@@ -228,9 +228,81 @@ funct HerdarBoundaries(Object Rotas) {
     return Rotas
 }
 
+# ---------------------------------------------------------------------------
+# Convencao Next (pages router): src/pages/<nome>.fhx -> /<nome>
+#   index.fhx        -> /
+#   inicio.fhx       -> /inicio
+#   api/login.fhx    -> /api/login (route handler: Get/Post/...)
+#   _app.fhx, _document.fhx e _*.fhx sao especiais e nao viram rota.
+# ---------------------------------------------------------------------------
+funct EhPageNext(Object Nome) {
+    if Nome.endswith(".fhx") == False and Nome.endswith(".pr") == False { return False }
+    if Nome.startswith("_") { return True }
+    return True
+}
+funct NomeRotaNext(Object Nome) {
+    str N = Nome;
+    int P = N.rfind(".");
+    if P >= 0 { N = N[0:P] }
+    if N == "index" { return "" }
+    return N
+}
+funct WalkNext(Object DirAbs, Object Rel, Object Segs, Object Rotas) {
+    list Itens = os.ls(DirAbs);
+    for each It in Itens {
+        if It["type"] == "dir" {
+            str NomeD = It["name"];
+            if EhPrivado(NomeD) { continue }
+            list Filhos = [];
+            for each S in Segs { Filhos.append(S) }
+            Filhos.append(NomeD);
+            str FilhoRel = NomeD;
+            if Rel != "" { FilhoRel = Rel + "/" + NomeD }
+            WalkNext(DirAbs + "/" + NomeD, FilhoRel, Filhos, Rotas);
+            continue
+        }
+        str Nome = It["name"];
+        if Nome.startswith("_") { continue }
+        if EhPageNext(Nome) == False { continue }
+        str Base = NomeRotaNext(Nome);
+        list SegsR = [];
+        for each S in Segs { SegsR.append(S) }
+        if Base != "" { SegsR.append(Base) }
+        str Url = UrlDe(SegsR);
+        str Arq = DirAbs + "/" + Nome;
+        bool EhApi = False;
+        if len(SegsR) > 0 and SegsR[0] == "api" { EhApi = True }
+        dict Rota = {
+            "tipo": "route",
+            "url": Url,
+            "segs": SegsR,
+            "arquivo": Arq,
+            "dir": DirAbs,
+            "rel": Rel,
+            "layout": "",
+            "loading": "",
+            "error": "",
+            "notfound": "",
+            "middleware": "",
+            "verbo": ""
+        };
+        if EhApi == False { Rota["tipo"] = "page" }
+        Rotas.append(Rota)
+    }
+}
 funct Montar(Object AppDir) {
     list Rotas = [];
     if os.isdir(AppDir) == False { return Rotas }
+    if AppDir.endswith("/pages") == True {
+        list Segs = [];
+        WalkNext(AppDir, "", Segs, Rotas);
+        return Ordena(Rotas)
+    }
+    if os.isdir(AppDir + "/../src/pages") == True {
+        list Segs = [];
+        WalkNext(AppDir + "/../src/pages", "", Segs, Rotas);
+        return Ordena(Rotas)
+    }
     list Segs = [];
     Walk(AppDir, "", Segs, Rotas);
     HerdarBoundaries(Rotas);

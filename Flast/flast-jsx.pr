@@ -7,7 +7,7 @@
 #   <>a{b}</>                      ->  _JsxFrag(["a", b])
 #   {...spread}                    ->  _JsxSpread(props, ...)
 #
-# Uso: jinga tools/flast-jsx.pr <arquivo.fhx> [-o saida.pr]
+# Uso: jinga Flast/flast-jsx.pr <arquivo.fhx> [-o saida.pr]
 # (sem -o, imprime no stdout).
 
 import os
@@ -271,7 +271,7 @@ funct CodigoProps(ListaAttrs) {
         str Valor = A[2];
         if Nome == "..." { Spreads.append(Valor); continue }
         if Tipo == "str" { Normais.append("\"" + Nome + "\": \"" + EscCodigo(Valor) + "\"") }
-        elif Tipo == "expr" { Normais.append("\"" + Nome + "\": " + Transpilar(Valor)[0]) }
+        elif Tipo == "expr" { Normais.append("\"" + Nome + "\": " + TranspilarExpr(Valor)) }
         else { Normais.append("\"" + Nome + "\": True") }
     }
     str Code = "{" + ", ".join(Normais) + "}";
@@ -279,12 +279,19 @@ funct CodigoProps(ListaAttrs) {
     return Code
 }
 
+# Coleta o codigo de uma expressao JSX (o "Transpilar" de arquivo inteiro
+# devolve um import no topo; expressao nao pode levar isso).
+funct TranspilarExpr(str Src) {
+    str R = Transpilar(Src)[0];
+    R = R.replace("@@JSX_IMPORT@@\n", "");
+    return R
+}
 funct CodigoFilhos(ListaKids) {
     list Itens = [];
     for each K in ListaKids {
         str Tipo = K[0];
         if Tipo == "text" { Itens.append("\"" + EscCodigo(K[1]) + "\"") }
-        elif Tipo == "expr" { Itens.append(Transpilar(K[1])[0]) }
+        elif Tipo == "expr" { Itens.append(TranspilarExpr(K[1])) }
         elif Tipo == "el" or Tipo == "frag" { Itens.append(CodigoElemento(K)) }
     }
     return "[" + ", ".join(Itens) + "]"
@@ -334,6 +341,7 @@ funct Transpilar(Src) {
     int I = 0;
     list Out = [];
     bool Alterou = False;
+    bool UsouJsx = False;
     while I < N {
         # comentario: copia inteiro
         str Resto = Src[I:];
@@ -382,6 +390,7 @@ funct Transpilar(Src) {
                     Out.append(Code);
                     I = Est["i"];
                     Alterou = True;
+                    UsouJsx = True;
                     continue
                 }
             }
@@ -389,7 +398,13 @@ funct Transpilar(Src) {
         Out.append(Src[I]);
         I = I + 1
     }
-    return ["".join(Out), Alterou]
+    str Final = "".join(Out);
+    if UsouJsx == True {
+        # o import do runtime jsx e inserido pelo build, com o caminho
+        # relativo correto a partir do arquivo gerado (ver flast-build.pr).
+        Final = "@@JSX_IMPORT@@\n" + Final
+    }
+    return [Final, Alterou]
 }
 
 # ---------------------------------------------------------------------------
@@ -399,7 +414,7 @@ funct Transpilar(Src) {
 funct Principal() {
     list Args = sys.argv;
     if len(Args) < 2 {
-        post("uso: jinga tools/flast-jsx.pr <arquivo.fhx> [-o saida.pr]");
+        post("uso: jinga Flast/flast-jsx.pr <arquivo.fhx> [-o saida.pr]");
         return Null
     }
     str Arq = Args[1];

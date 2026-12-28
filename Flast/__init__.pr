@@ -25,6 +25,6 @@ from .router import EhGrupo, EhPrivado, EhCatchAll, EhDinamico, NomeDinamico, Se
 from .router import SegsUrl, UrlDe, AchaNome, AchaRedirect, Walk, HerdarBoundaries, Montar, Prof
 from .router import Fixos, TemCatch, AntesDe, Ordena, Casa, Achar, AcharNotFound, AcharNotFoundGlobal
 from .router import LayoutsDa, Tem, MiddlewaresDa, Listar
-from .ctx import LerCookies, UrlCompleta, BuscaSimples, V, Redirecionar, NaoEncontrado, ErroHttp, Respondido
+from .ctx import LerCookies, UrlCompleta, BuscaSimples, Redirecionar, NaoEncontrado, ErroHttp, Respondido
 from .ctx import JsonCtx, Q, Param, EhRedirect, EhNaoEncontrado, EhResposta, EhErro
 from .middleware import Aplicar

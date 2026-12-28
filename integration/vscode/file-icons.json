@@ -1,0 +1,16 @@
+{
+ "iconDefinitions": {
+  "fhx": {
+   "iconPath": "./images/fhx.png"
+  },
+  "flast-config": {
+   "iconPath": "./images/flast.png"
+  }
+ },
+ "fileNames": {
+  "project.config.flast": "flast-config"
+ },
+ "fileExtensions": {
+  "fhx": "fhx"
+ }
+}

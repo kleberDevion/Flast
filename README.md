@@ -19,9 +19,9 @@ Everything in this repository is written in Jinga — the runtime, the build too
 | `Flast/tags.pr` | One Jinga function per HTML tag (`Div`, `H1`, `P`, `A`, `Ul`, `Li`, ...) |
 | `Flast/css.pr` | CSS helpers: `Estilo`, `StyleAttr`, `Regra`, `Sheet`, `StyleTag`, `Spec` |
 | `Flast/priority.pr` | Component/tag priority table and CSS specificity/cascade helpers |
-| `tools/flast-build.pr` | Build: generates `flast.carregadores.pr` and transpiles `.fhx` files into `flast.gerado/` |
-| `tools/flast-jsx.pr` | JSX transpiler: `.fhx` → Jinga (`_JsxTag`, `_JsxComp`, `_JsxFrag`, `_JsxSpread`) |
-| `tools/flast-lsp.pr` | Language Server (JSON-RPC over stdio) for `.fhx` files |
+| `Flast/flast-build.pr` | Build: generates `flast.carregadores.pr` and transpiles `.fhx` files into `.gerado/` |
+| `Flast/flast-jsx.pr` | JSX transpiler: `.fhx` → Jinga (`_JsxTag`, `_JsxComp`, `_JsxFrag`, `_JsxSpread`) |
+| `Flast/flast-lsp.pr` | Language Server (JSON-RPC over stdio) for `.fhx` files |
 | `integration/vscode/` | VS Code extension: `.fhx` syntax highlighting (derived from the Jinga grammar) |
 | `examples/basic/` | Runnable example application covering every feature |
 
@@ -34,7 +34,7 @@ Everything in this repository is written in Jinga — the runtime, the build too
 
 ```bash
 # 1. Build: transpile .fhx files and generate flast.carregadores.pr
-jinga tools/flast-build.pr examples/basic
+jinga Flast/flast-build.pr examples/basic
 
 # 2. Run the example app
 cd examples/basic
@@ -222,7 +222,7 @@ Supported suffixes: `301` (`permanent`), `302` (`temporary`), `307`, `308`.
 
 ## JSX in `.fhx` files
 
-`.fhx` files use the same Jinga syntax plus JSX elements. The build step transpiles each `.fhx` into `flast.gerado/app/**/*.pr`:
+`.fhx` files use the same Jinga syntax plus JSX elements. The build step transpiles each `.fhx` into `.gerado/app/**/*.pr`:
 
 | JSX | Generated Jinga |
 |---|---|
@@ -260,7 +260,7 @@ The transpiler ignores `#` comments and string literals (including triple-quoted
 Run the transpiler directly:
 
 ```bash
-jinga tools/flast-jsx.pr app/page.fhx -o page.pr
+jinga Flast/flast-jsx.pr app/page.fhx -o page.pr
 ```
 
 ## Components
@@ -341,13 +341,27 @@ funct Render(Ctx) {
 | `CssOrdenar(Regras)` | Sort rules from weakest to strongest in cascade order |
 | `CssTexto(Regras)` | Render sorted rules as CSS text |
 
+## Install
+Flast is a package (a folder with `__init__.pr` + its modules). Install it as a
+library with `jpkg`:
+
+```bash
+jpkg install <flast-checkout>/Flast -asLib
+```
+
+That puts the tree in `~/.jinga/libs/Flast/`, so `import Flast` and
+`from Flast.tags import ...` work from any project. No files are copied into
+the project.
+
 ## Build tool
 
-`jinga tools/flast-build.pr <project>` performs:
+`jinga Flast/flast-build.pr <project>` performs:
 
-1. Transpiles `app/**/*.fhx` (and any `.pr` containing JSX) into `flast.gerado/app/**/*.pr`.
-2. Copies `Flast/` into `flast.gerado/Flast/`.
-3. Generates `<project>/flast.carregadores.pr` with one static import per special file and a `Carregar()` function that registers everything with the framework and sets the app directory to `flast.gerado/app`.
+1. Transpiles the pages/components (`.fhx`, or `.pr` containing JSX) into `.gerado/` (convention: `src/pages/*.fhx` for Next-style, or `app/**/*.fhx`).
+2. Copies `static/` and `public/` (from `project.config.flast`) into `.gerado/`.
+3. Generates `<project>/flast.carregadores.pr` with one import per route and a `Carregar()` function that registers everything with the framework.
+
+The framework is NOT copied: the app imports it from the installed `Flast` package.
 
 | Option | Description |
 |---|---|
@@ -357,7 +371,7 @@ funct Render(Ctx) {
 ## Language server for `.fhx`
 
 ```bash
-jinga tools/flast-lsp.pr
+jinga Flast/flast-lsp.pr
 ```
 
 Implements JSON-RPC over stdio:

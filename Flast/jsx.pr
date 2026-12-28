@@ -177,3 +177,12 @@ funct _JsxSpread(Props, Extra) {
     if Extra != Null { for each K in Extra.keys() { Saida[K] = Extra[K] } }
     return Saida
 }
+
+# Cond(cond, valor) -> valor se cond for verdadeiro, senao Null (o render
+# ignora Null.  Substitui o `cond ? a : b` do JSX, que o parser nao tem.)
+funct Cond(Condicao, Valor) {
+    if Condicao == True { return Valor }
+    if Condicao == False { return Null }
+    if Condicao == Null { return Null }
+    return Valor
+}

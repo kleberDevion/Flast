@@ -1,19 +1,20 @@
-# Flast — Build (`jinga tools/flast-build.pr <projeto>`)
+# Flast — Build (`jinga Flast/flast-build.pr <projeto>`)
 #
 # Gera <projeto>/flast.carregadores.pr (um import por arquivo especial de
 # app/ — o import da Jinga e estatico e so de nivel de modulo) e transpila
 # os arquivos .fhx (JSX) para flast.gerado/app/**/*.pr.
 #
 # Uso:
-#   jinga tools/flast-build.pr examples/basic           # build
-#   jinga tools/flast-build.pr examples/basic --routes  # so lista
-#   jinga tools/flast-build.pr examples/basic --sem-jsx # sem transpilar
+#   jinga Flast/flast-build.pr examples/basic           # build
+#   jinga Flast/flast-build.pr examples/basic --routes  # so lista
+#   jinga Flast/flast-build.pr examples/basic --sem-jsx # sem transpilar
 
 import os
 import sys
 import regex
 
 from './flast-jsx' import Transpilar
+from './flast-config' import Ler as LerConfig
 
 # ---------------------------------------------------------------------------
 # Classificacao de arquivos especiais
@@ -104,6 +105,16 @@ funct CopiarArvore(Src, Dest) {
 # Transpilacao (app/**/*.fhx e .pr -> flast.gerado/app/**/*.pr)
 # ---------------------------------------------------------------------------
 
+# Monta o import do runtime jsx com o caminho relativo a partir do arquivo
+# gerado: <gerado>/app/<Rel>/<arquivo>.  O runtime mora em <gerado>/Flast/jsx.pr.
+funct ComImportJsx(str Codigo, str Rel) {
+    # imports relativos do app apontam para .fhx; no gerado sao .pr
+    str Cod = Codigo.replace(".fhx' import", ".pr' import");
+    Cod = Cod.replace(".fhx\" import", ".pr\" import");
+    if Cod.find("@@JSX_IMPORT@@") < 0 { return Cod }
+    str Linha = "from 'Flast.jsx' import _JsxTag, _JsxComp, _JsxFrag, _JsxSpread, ParaCada, Cond";
+    return Cod.replace("@@JSX_IMPORT@@", Linha)
+}
 funct CopiaTranspilando(SrcDir, DestDir, Rel, Contador) {
     if os.isdir(DestDir) == False { os.mkdir(DestDir, True) }
     list Itens = os.ls(SrcDir);
@@ -121,7 +132,7 @@ funct CopiaTranspilando(SrcDir, DestDir, Rel, Contador) {
             str Src = os.readFile(SrcDir + "/" + Nome);
             list R = Transpilar(Src);
             str DestPr = DestDir + "/" + Nome[0:len(Nome) - 4] + ".pr";
-            os.writeFile(DestPr, R[0]);
+            os.writeFile(DestPr, ComImportJsx(R[0], Rel));
             Contador[0] = Contador[0] + 1;
             continue
         }
@@ -129,7 +140,7 @@ funct CopiaTranspilando(SrcDir, DestDir, Rel, Contador) {
             str Src = os.readFile(SrcDir + "/" + Nome);
             list R = Transpilar(Src);
             if R[1] == True { Contador[0] = Contador[0] + 1 }
-            os.writeFile(DestArq, R[0]);
+            os.writeFile(DestArq, ComImportJsx(R[0], Rel));
             continue
         }
     }
@@ -197,7 +208,7 @@ funct GeraCarregadores(Proj, AppDir, Lista, UsarGerado, Contador) {
     }
 
     list Out = [];
-    Out.append("# GERADO por `jinga tools/flast-build.pr` — nao edite a mao.");
+    Out.append("# GERADO por `jinga Flast/flast-build.pr` — nao edite a mao.");
     Out.append("from './Flast/flast' import _RegistraPage, _RegistraRoute, _RegistraLayout, _RegistraLoading, _RegistraError, _RegistraNotfound, _RegistraMiddleware, _RegistraRedirect");
     if UsarGerado == True {
         Out.append("from './Flast/flast' import _DefineAppDir")
@@ -220,7 +231,7 @@ funct GeraCarregadores(Proj, AppDir, Lista, UsarGerado, Contador) {
 # ---------------------------------------------------------------------------
 
 # Pasta do Flast (a pasta `Flast/`): o repo onde mora este script.
-# O build e rodado de qualquer lugar (`jinga tools/flast-build.pr <proj>`).
+# O build e rodado de qualquer lugar (`jinga Flast/flast-build.pr <proj>`).
 funct PastaDoFlast() {
     str E = sys.argv[0];
     str Abs = E;
@@ -248,6 +259,150 @@ funct CaminhoAbsoluto(P) {
     return "/" + "/".join(Partes)
 }
 
+
+# ---------------------------------------------------------------------------
+# Build na convencao Next (pages router)
+# ---------------------------------------------------------------------------
+# Lista os arquivos de src/pages para o gerado, com o tipo de cada um.
+# page -> Render; api/* -> Get/Post/Put/Patch/Delete (route handler).
+funct ColetarNext(DirAbs, Rel, Lista) {
+    list Itens = os.ls(DirAbs);
+    for each It in Itens {
+        str Nome = It["name"];
+        if It["type"] == "dir" {
+            if Nome.startswith("_") { continue }
+            str SubRel = Nome;
+            if Rel != "" { SubRel = Rel + "/" + Nome }
+            ColetarNext(DirAbs + "/" + Nome, SubRel, Lista);
+            continue
+        }
+        if Nome.endswith(".fhx") == False and Nome.endswith(".pr") == False { continue }
+        if Nome.startswith("_") { continue }
+        str RelArq = Nome;
+        if Rel != "" { RelArq = Rel + "/" + Nome }
+        bool EhApi = Rel.startswith("api");
+        str Kind = "page";
+        if EhApi == True { Kind = "route" }
+        Lista.append([Kind, DirAbs + "/" + Nome, RelArq])
+    }
+    return Lista
+}
+funct GeraCarregadoresNext(Proj, Lista) {
+    list Imports = [];
+    list Registros = [];
+    int I = 0;
+    for each Par in Lista {
+        str Kind = Par[0];
+        str Full = Par[1];
+        str Rel = RelativoDe(Full, Proj);
+        if Kind == "page" {
+            str Alias = "R_" + str(I);
+            Imports.append("from '" + Rel + "' import Render as " + Alias);
+            Registros.append("    _RegistraPage(\"" + Full + "\", " + Alias + ")")
+        } elif Kind == "route" {
+            str Src = os.readFile(Full);
+            list Imps = [];
+            list Mapa = [];
+            for each V in VerbosPossiveis {
+                if TemFunct(Src, V) == True {
+                    str Alias = "V_" + str(I) + "_" + V;
+                    Imps.append(V + " as " + Alias);
+                    Mapa.append("\"" + V.lower() + "\": " + Alias)
+                }
+            }
+            if len(Imps) > 0 { Imports.append("from '" + Rel + "' import " + ", ".join(Imps)) }
+            Registros.append("    _RegistraRoute(\"" + Full + "\", {" + ", ".join(Mapa) + "})")
+        }
+        I = I + 1
+    }
+    list Out = [];
+    Out.append("# GERADO por `jinga Flast/flast-build.pr` (Next) — nao edite a mao.");
+    Out.append("from './Flast/flast' import _RegistraPage, _RegistraRoute, _RegistraLayout, _RegistraLoading, _RegistraError, _RegistraNotfound, _RegistraMiddleware, _RegistraRedirect");
+    Out.append("from './Flast/flast' import _DefineAppDir")
+    for each L in Imports { Out.append(L) }
+    Out.append("");
+    Out.append("funct Carregar() {");
+    Out.append("    _DefineAppDir(\"" + Proj + "/.gerado/src/pages\")");
+    for each R in Registros { Out.append(R) }
+    Out.append("}");
+    Out.append("");
+    os.writeFile(Proj + "/flast.carregadores.pr", "\n".join(Out));
+    return len(Lista)
+}
+
+# project.config.flast -> .gerado: static/ e public/ do projeto.
+funct CopiarDoConfig(ProjAbs, Gerado) {
+    dict Cfg = LerConfig(ProjAbs);
+    if len(Cfg) == 0 { return 0 }
+    str Est = str(Cfg.get("static", "static"));
+    if os.isdir(ProjAbs + "/" + Est) == True { CopiarArvore(ProjAbs + "/" + Est, Gerado + "/static") }
+    str Pub = str(Cfg.get("public", "public"));
+    if os.isdir(ProjAbs + "/" + Pub) == True { CopiarArvore(ProjAbs + "/" + Pub, Gerado + "/public") }
+    return 0
+}
+funct BuildNext(ProjAbs, SoRotas, SemJsx) {
+    str Pages = ProjAbs + "/src/pages";
+    if SoRotas == True {
+        list L = [];
+        ColetarNext(Pages, "", L);
+        for each Par in L { post(Par[0] + "  " +Par[2]) }
+        return Null
+    }
+    if SemJsx == True {
+        list L0 = [];
+        ColetarNext(Pages, "", L0);
+        int N0 = GeraCarregadoresNext(ProjAbs, L0);
+        post("flast: " + str(N0) + " arquivo(s) registrados (sem jsx) em " + ProjAbs + "/flast.carregadores.pr");
+        return Null
+    }
+    str Gerado = ProjAbs + "/.gerado";
+    if os.exists(Gerado) == True { os.rmdir(Gerado, True) }
+    os.mkdir(Gerado + "/src", True);
+    # copia o projeto inteiro (src/ e o resto) para .gerado, transpilando .fhx
+    list C = [0];
+    CopiaTranspilandoRec(ProjAbs + "/src", Gerado + "/src", "src", C);
+    # static/ e public/ (e o que o project.config.flast mandar) para .gerado
+    CopiarDoConfig(ProjAbs, Gerado);
+    # o Flast e o pacote instalado (`jpkg install <pasta> -asLib` -> libs/Flast):
+    # nao se copia framework para o projeto nem para o gerado.  O app importa
+    # `from Flast.tags import ...` e o runtime `from Flast.jsx import ...`.
+    list L = [];
+    ColetarNext(Gerado + "/src/pages", "", L);
+    int N = GeraCarregadoresNext(ProjAbs, L);
+    post("flast: " + str(N) + " arquivo(s) registrados em " + ProjAbs + "/flast.carregadores.pr");
+    return Null
+}
+# Transpila a arvore src/ inteira para .gerado/src, preservando a profundidade
+# (os imports relativos entre arquivos do app continuam valendo).
+funct CopiaTranspilandoRec(SrcDir, DestDir, Rel, Contador) {
+    if os.isdir(DestDir) == False { os.mkdir(DestDir, True) }
+    list Itens = os.ls(SrcDir);
+    for each It in Itens {
+        str Nome = It["name"];
+        if It["type"] == "dir" {
+            str SubRel = Nome;
+            if Rel != "" { SubRel = Rel + "/" + Nome }
+            CopiaTranspilandoRec(SrcDir + "/" + Nome, DestDir + "/" + Nome, SubRel, Contador);
+            continue
+        }
+        str DestArq = DestDir + "/" + Nome;
+        if Nome.endswith(".fhx") {
+            str Src = os.readFile(SrcDir + "/" + Nome);
+            list R = Transpilar(Src);
+            str DestPr = DestDir + "/" + Nome[0:len(Nome) - 4] + ".pr";
+            os.writeFile(DestPr, ComImportJsx(R[0], Rel));
+            Contador[0] = Contador[0] + 1;
+            continue
+        }
+        if Nome.endswith(".pr") {
+            str Src = os.readFile(SrcDir + "/" + Nome);
+            list R = Transpilar(Src);
+            os.writeFile(DestArq, ComImportJsx(R[0], Rel));
+            continue
+        }
+    }
+    return Contador[0]
+}
 funct Principal() {
     list Args = sys.argv;
     str Proj = ".";
@@ -263,8 +418,13 @@ funct Principal() {
     }
     str ProjAbs = CaminhoAbsoluto(Proj);
     str AppDir = ProjAbs + "/app";
+    # Convencao Next: se nao ha app/ mas ha src/pages/, usa src/pages/ como
+    # a raiz de rotas (index -> /, <nome>.fhx -> /<nome>, api/<nome> -> /api/<nome>).
+    if os.isdir(AppDir) == False and os.isdir(ProjAbs + "/src/pages") == True {
+        return BuildNext(ProjAbs, SoRotas, SemJsx)
+    }
     if os.isdir(AppDir) == False {
-        post("flast: nao achei `app/` em " + ProjAbs);
+        post("flast: nao achei `app/` nem `src/pages/` em " + ProjAbs);
         return Null
     }
 
