@@ -1,31 +1,52 @@
-# Flast — Transpilador JSX (.fhx -> Jinga)
+# Flast — Transpilador JSX (.fhx -> Jinga) usando a lib `regex`
+#
+# Le um arquivo com JSX (extensao .fhx) e devolve Jinga puro:
 #
 #   <Div class="x">{Nome}</Div>    ->  _JsxTag("div", {"class": "x"}, [Nome])
 #   <Titulo texto="Ola" />         ->  _JsxComp(Titulo, {"texto": "Ola"}, [])
 #   <>a{b}</>                      ->  _JsxFrag(["a", b])
 #   {...spread}                    ->  _JsxSpread(props, ...)
 #
-# O transpilador e generico: nao conhece nomes de eventos, campos de
-# formulario, handlers, rotas ou componentes.  Tudo o que sai do codigo do
-# usuario e do que outro codigo do .fhx declarou:
-#
-#   - identificadores com valor reativo (useState, useState, useReducer...)
-#     viram um objeto de estado;
-#   - atributos com expressao ligada a esse estado viram `data-fl-<atributo>`
-#     (o nome do atributo normalizado, nao uma tabela); o motor do cliente le
-#     de volta o mesmo nome e avalia a expressao no navegador;
-#   - eventos `onEvento={expressao}` viram `fl-on` com o nome do evento,
-#     a expressao e os parametros da arrow function do handler, se houver;
-#   - o que nao for reconhecido gera erro de transpilacao (principal =
-#     lista de erros).  Nada e descartado em silencio.
+# Uso: jinga Flast/flast-jsx.pr <arquivo.fhx> [-o saida.pr]
+# (sem -o, imprime no stdout).
 
 import os
 import sys
 import regex
-from './flast-config' import Ler as LerConfig, Pegar as CfgPegar
+
+# Tags HTML conhecidas (Div/H1/P... -> _JsxTag em minuscula; nome
+# Maiusculo fora desta lista -> componente _JsxComp).
+list TagsConhecidas = ["div", "span", "p", "h1", "h2", "h3", "h4", "h5", "h6", "a",
+"header", "nav", "main", "footer", "section", "article", "aside", "ul", "ol", "li",
+"table", "thead", "tbody", "tr", "th", "td", "form", "label", "input", "button",
+"select", "textarea", "option", "img", "br", "hr", "strong", "em", "b", "i", "code",
+"pre", "small", "mark", "figure", "figcaption", "video", "audio", "canvas", "iframe",
+"blockquote", "dl", "dt", "dd", "details", "summary", "dialog", "fieldset", "legend"]
+
+funct EhTagConhecida(Nome) {
+    str N = Nome.lower();
+    for each T in TagsConhecidas {
+        if N == T { return True }
+    }
+    return False
+}
+
+funct EhComponente(Nome) {
+    if Nome == "" { return False }
+    # pega a base antes do '.' (ex.: Comp.Sub)
+    str Base = Nome;
+    int P = Nome.find(".");
+    if P >= 0 { Base = Nome[0:P] }
+    if Base == "" { return False }
+    # comeca com maiuscula?
+    str C = Base[0];
+    if C.lower() == C { return False }
+    if EhTagConhecida(Base) == True { return False }
+    return True
+}
 
 # ---------------------------------------------------------------------------
-# Sintaxe / utilidades de texto
+# Parser de JSX: caractere a caractere (strings/chaves/expressoes contam)
 # ---------------------------------------------------------------------------
 
 funct EhEspaco(Ch) {
@@ -34,10 +55,9 @@ funct EhEspaco(Ch) {
 }
 
 funct EhAlfa(Ch) {
-    if Ch == "_" or Ch == "$" { return True }
+    if Ch == "_" { return True }
     str C = Ch.lower();
     if C >= "a" and C <= "z" { return True }
-    if C >= "0" and C <= "9" { return False }
     return False
 }
 
@@ -47,41 +67,21 @@ funct EhIdent(Ch) {
     return False
 }
 
-# Identificador Jinga [A-Za-z_$][A-Za-z0-9_$]* em S a partir de Pos.
+# Leia um nome [A-Za-z_][A-Za-z0-9_.-]* em S a partir de Pos.
 funct LeNome(S, Pos) {
     int I = Pos;
     int N = len(S);
     if I >= N or EhAlfa(S[I]) == False { return "" }
     str Nome = S[I];
     I = I + 1;
-    while I < N and EhIdent(S[I]) {
-        Nome = Nome + S[I];
-        I = I + 1
+    while I < N {
+        str C = S[I];
+        if EhIdent(C) or C == "." or C == "-" {
+            Nome = Nome + C;
+            I = I + 1
+        } else { break }
     }
     return Nome
-}
-
-# Nome de tag/componente: aceita ponto (Comp.Sub) e traco (my-tag).
-funct LeNomeTag(S, Pos) {
-    int I = Pos;
-    int N = len(S);
-    if I >= N or EhAlfa(S[I]) == False { return "" }
-    str Nome = S[I];
-    I = I + 1;
-    while I < N and (EhIdent(S[I]) or S[I] == "." or S[I] == "-") {
-        Nome = Nome + S[I];
-        I = I + 1
-    }
-    return Nome
-}
-
-funct EscCodigo(S) {
-    str T = str(S);
-    T = T.replace("\\", "\\\\");
-    T = T.replace("\"", "\\\"");
-    T = T.replace("\n", "\\n");
-    T = T.replace("\r", "");
-    return T
 }
 
 funct PularEspaco(Est) {
@@ -91,25 +91,6 @@ funct PularEspaco(Est) {
     while I < N and EhEspaco(S[I]) { I = I + 1 }
     Est["i"] = I
     return I
-}
-
-# ---------------------------------------------------------------------------
-# Parser de JSX
-# ---------------------------------------------------------------------------
-
-funct LerString(Est) {
-    str S = Est["s"];
-    int I = Est["i"];
-    int N = len(S);
-    str Q = S[I];
-    I = I + 1;
-    int Start = I;
-    while I < N and S[I] != Q {
-        if S[I] == "\\" { I = I + 1 }
-        I = I + 1
-    }
-    Est["i"] = I + 1;
-    return S[Start:I]
 }
 
 # Le uma expressao Jinga dentro de { ... } (balanceando chaves e strings).
@@ -134,14 +115,26 @@ funct LerExpressao(Est) {
             continue
         }
         if C == "{" { Depth = Depth + 1 }
-        elif C == "}" {
-            Depth = Depth - 1;
-            if Depth == 0 { Est["i"] = I + 1; return S[Start:I] }
-        }
+        elif C == "}" { Depth = Depth - 1; if Depth == 0 { Est["i"] = I + 1; return S[Start:I] } }
         I = I + 1
     }
     Est["erro"] = "chave nao fechada";
     return ""
+}
+
+funct LerString(Est) {
+    str S = Est["s"];
+    int I = Est["i"];
+    int N = len(S);
+    str Q = S[I];
+    I = I + 1;
+    int Start = I;
+    while I < N and S[I] != Q {
+        if S[I] == "\\" { I = I + 1 }
+        I = I + 1
+    }
+    Est["i"] = I + 1;
+    return S[Start:I]
 }
 
 # Atributos: lista de [nome, tipo, valor] (tipo: "str"/"expr"/"bool"),
@@ -161,7 +154,7 @@ funct LerAtributos(Est) {
             Attrs.append(["...", "expr", E.strip()]);
             continue
         }
-        str Nome = LeNomeTag(S, I);
+        str Nome = LeNome(S, I);
         if Nome == "" { Est["erro"] = "atributo invalido"; break }
         Est["i"] = I + len(Nome);
         PularEspaco(Est);
@@ -203,7 +196,7 @@ funct LerFilhos(Est, NomeTag) {
             if I + 1 < N and S[I + 1] == "/" {
                 Est["i"] = I + 2;
                 PularEspaco(Est);
-                str Fech = LeNomeTag(S, Est["i"]);
+                str Fech = LeNome(S, Est["i"]);
                 Est["i"] = Est["i"] + len(Fech);
                 PularEspaco(Est);
                 int K = Est["i"];
@@ -239,7 +232,7 @@ funct LerElemento(Est) {
         Est["i"] = Est["i"] + 1;
         return ["frag", LerFilhos(Est, "")]
     }
-    str Nome = LeNomeTag(S, Est["i"]);
+    str Nome = LeNome(S, Est["i"]);
     Est["i"] = Est["i"] + len(Nome);
     list Attrs = LerAtributos(Est);
     PularEspaco(Est);
@@ -257,520 +250,19 @@ funct LerElemento(Est) {
 }
 
 # ---------------------------------------------------------------------------
-# Cliente: estado reativo + handlers declarados no .fhx
-# ---------------------------------------------------------------------------
-#
-# O .fhx declara estado na forma de hook (useState/useReducer - qualquer
-# identificador que siga o padrao `const [estado, setEstado] = useX(init)`),
-# e handlers com `funct nome(params) { ... }`.  Nao ha tabela de nomes:
-#
-#   - 'use client' no topo marca o arquivo como interativo;
-#   - cada `const [a, setA] = useAlgumaCoisa(expr)` vira uma entrada de
-#     estado [a, setA, expr, hook];
-#   - cada `funct nome(params) { ... }` cujo corpo mexe em estado
-#     (chama setter, le estado, `navigate`, `fetch`, etc.) vira handler
-#     do cliente; o resto e codigo de servidor;
-#   - o transpilador registra o codigo client no dict global `ClienteUltimo`
-#     e o build emite o JS a partir dele.
-
-bool funct EhUseClient(str Src) {
-    list Linhas = Src.split("\n");
-    for each L in Linhas {
-        str T = L.strip();
-        if T == "" or T.startswith("#") { continue }
-        if T == "'use client'" or T == "\"use client\"" { return True }
-        if T == "'use server'" or T == "\"use server\"" { return False }
-        return False
-    }
-    return False
-}
-
-# Le `const [a, setA] = useX(init)` em volta da posicao I.
-funct _LerHookNa(str S, int Pos) {
-    str Antes = S[0:Pos];
-    int Linha = Antes.rfind("\n");
-    str Prefixo = Antes[Linha + 1:];
-    # pega "const [a, b]" (ou "let"/"var") antes de =
-    int Aberto = Prefixo.rfind("[");
-    int Fecha = Prefixo.rfind("]");
-    if Aberto < 0 or Fecha <= Aberto { return Null }
-    list Nomes = Prefixo[Aberto + 1:Fecha].split(",");
-    if len(Nomes) != 2 { return Null }
-    str Nome = Nomes[0].strip();
-    str Setter = Nomes[1].strip();
-    # argumento do hook ate o ) correspondente (strings e chaves contam)
-    int J = Pos;
-    int N = len(S);
-    # pula o nome do hook e o (
-    while J < N and S[J] != "(" { J = J + 1 }
-    if J >= N { return Null }
-    J = J + 1;
-    int Dep = 1;
-    int Ini = J;
-    while J < N and Dep > 0 {
-        str C = S[J];
-        if C == "\"" or C == "'" {
-            str Q = C;
-            J = J + 1;
-            while J < N and S[J] != Q {
-                if S[J] == "\\" { J = J + 1 }
-                J = J + 1
-            }
-        }
-        elif C == "(" { Dep = Dep + 1 }
-        elif C == ")" { Dep = Dep - 1 }
-        J = J + 1
-    }
-    if Dep != 0 { return Null }
-    str Init = S[Ini:J - 1].strip();
-    return [Nome, Setter, Init, Prefixo[0:Aberto].strip()]
-}
-
-# Todos os `use*(` no arquivo -> [[nome, setter, init, chamada], ...]
-funct LeEstados(str Src) {
-    list Est = [];
-    str Resto = Src;
-    int Base = 0;
-    while True {
-        int I = Resto.find("use");
-        if I < 0 { break }
-        int Abs = Base + I;
-        str NomeHook = LeNome(Src, Abs);
-        int PosPar = Abs + len(NomeHook);
-        bool Chamada = PosPar < len(Src) and Src[PosPar] == "(";
-        if Chamada and len(NomeHook) > 3 and NomeHook[0] == "u" {
-            list H = _LerHookNa(Src, PosPar);
-            if H == Null {
-                return ["erro", "estado malformado em `" + NomeHook + "`: esperado `const [valor, setValor] = " + NomeHook + "(init)`"]
-            }
-            list Dup = [];
-            for each E in Est { if E[0] == H[0] { Dup.append(E[0]) } }
-            if len(Dup) > 0 { return ["erro", "estado duplicado: " + H[0]] }
-            Est.append([H[0], H[1], H[2], NomeHook]);
-            Resto = Src[Abs + len(NomeHook):];
-            Base = PosPar;
-            continue
-        }
-        Resto = Resto[I + 3:];
-        Base = Abs + 3
-    }
-    return Est
-}
-
-# Corpo de um `funct nome(params) { ... }` a partir da posicao de "funct ".
-funct LerCorpoFunct(str S, int Pos) {
-    int N = len(S);
-    int J = Pos + 6;
-    while J < N and S[J] == " " { J = J + 1 }
-    str Nome = LeNome(S, J);
-    if Nome == "" { return Null }
-    # opcional: tipos/retorno entre nome e ( -- pula ate (
-    while J < N and S[J] != "(" { J = J + 1 }
-    if J >= N { return Null }
-    int Dep = 1;
-    J = J + 1;
-    int IniP = J;
-    while J < N and Dep > 0 {
-        if S[J] == "(" { Dep = Dep + 1 }
-        elif S[J] == ")" { Dep = Dep - 1 }
-        J = J + 1
-    }
-    str Params = S[IniP:J - 1].strip();
-    while J < N and S[J] != "{" {
-        if S[J] == "\n" and J > 0 { }
-        J = J + 1
-    }
-    if J >= N { return Null }
-    int Abre = J;
-    Dep = 1;
-    J = J + 1;
-    int IniC = J;
-    while J < N and Dep > 0 {
-        str C = S[J];
-        if C == "\"" or C == "'" {
-            str Q = C;
-            J = J + 1;
-            while J < N and S[J] != Q {
-                if S[J] == "\\" { J = J + 1 }
-                J = J + 1
-            }
-        }
-        elif C == "{" { Dep = Dep + 1 }
-        elif C == "}" { Dep = Dep - 1 }
-        J = J + 1
-    }
-    if Dep != 0 { return Null }
-    str Corpo = S[IniC:J - 1];
-    return [Nome, Params, Corpo, Pos, IniC, J - 1]
-}
-
-# Handlers: funcoes de topo (nao indentadas) cujo corpo referencia algum
-# estado/hook (nome ou setter) ou navegacao.  Nao existe lista fixa de nomes.
-funct LeHandlers(str Src, list Est) {
-    list Out = [];
-    list Fontes = [];
-    for each E in Est {
-        Fontes.append(str(E[0]));
-        Fontes.append(str(E[1]))
-    }
-    str Resto = Src;
-    int Base = 0;
-    while True {
-        int I = Resto.find("funct ");
-        if I < 0 { break }
-        int Abs = Base + I;
-        int LinhaIni = Src.rfind("\n", 0, Abs);
-        str Antes = Src[LinhaIni + 1:Abs];
-        if Antes.strip() != "" {
-            # indentado: nao e handler de topo
-            Base = Abs + 6;
-            Resto = Src[Base:];
-            continue
-        }
-        list F = LerCorpoFunct(Src, Abs);
-        if F == Null {
-            Base = Abs + 6;
-            Resto = Src[Base:];
-            continue
-        }
-        str Nome = F[0];
-        str Corpo = F[2];
-        bool PareceCliente = False;
-        for each S in Fontes {
-            if Corpo.find(S) >= 0 { PareceCliente = True; break }
-        }
-        if PareceCliente == True and Nome != "Render" {
-            Out.append([Nome, F[1], Corpo, Abs, F[4], F[5]])
-        }
-        Base = F[5] + 1;
-        Resto = Src[Base:]
-    }
-    return Out
-}
-
-# Converte o corpo Jinga do handler em JS.  Trata:
-#   setter(expr)        -> state["nome"] = <expr>  (setter vem do useState)
-#   True/False/Null     -> true/false/null
-#   ehX / nao           -> sem traducao automatica (o usuario escreveu JS)
-#   o resto passa como escrito
-funct JsDoCorpo(str Corpo, list Est) {
-    str J = Corpo;
-    # setters -> atribuicao no state
-    for each E in Est {
-        str Setter = E[1];
-        list Partes = Setter.split(".");
-        str Final = Partes[len(Partes) - 1];
-        if Final.find("set") != 0 or len(Final) <= 3 { continue }
-        str NomeEst = E[0];
-        J = J.replace(Final + "(", "state[" + "\"" + NomeEst + "\"" + "] = (")
-    }
-    J = J.replace("True", "true");
-    J = J.replace("False", "false");
-    J = J.replace("Null", "null");
-    return J
-}
-
-# Estado a ser ligado a um atributo/expressao HTML:
-#   value={documento}       -> data-fl-value="documento"
-#   className={cls}         -> data-fl-class="cls"
-#   disabled={enviando}     -> data-fl-disabled="enviando"
-#   qualquer outro atributo com expressao reativa -> data-fl-<nome>=<expr>
-# O nome do data-* e sempre derivado do atributo escrito, nunca de tabela.
-funct ChaveLigacao(str Nome) {
-    return Nome
-}
-
-funct UsaEstado(str Expr, list Est, EstEscopo = []) {
-    str E = Expr;
-    list Nomes = [];
-    for each E0 in Est { Nomes.append(E0[0]) }
-    for each V in EstEscopo { Nomes.append(V) }
-    for each S in Nomes {
-        int P = 0;
-        while True {
-            int I = E.find(S, P);
-            if I < 0 { break }
-            int Fim = I + len(S);
-            bool IniOk = I == 0 or EhIdent(E[I - 1]) == False;
-            bool FimOk = Fim >= len(E) or EhIdent(E[Fim]) == False;
-            if IniOk and FimOk { return True }
-            P = I + 1
-        }
-    }
-    return False
-}
-
-# Le a arrow "e => expr" / "(e, id) => expr" / "e => { ... }" em um atributo
-# de evento.  Devolve [expressao, lista_de_params].
-funct LerHandlerEvento(str Valor) {
-    str V = Valor.strip();
-    int Flecha = V.find("=>");
-    if Flecha < 0 { return [V, []] }
-    str Cab = V[0:Flecha].strip();
-    str Corpo = V[Flecha + 2:].strip();
-    list Params = [];
-    if Cab != "" {
-        if Cab.startswith("(") and Cab.endswith(")") { Cab = Cab[1:len(Cab) - 1] }
-        for each P in Cab.split(",") {
-            str NomeP = P.strip();
-            # remove tipo: "dict props" -> "props"
-            list Esp = NomeP.split(" ");
-            if len(Esp) > 1 { NomeP = Esp[len(Esp) - 1].strip() }
-            if NomeP != "" { Params.append(NomeP) }
-        }
-    }
-    if Corpo.startswith("{") and Corpo.endswith("}") {
-        Corpo = Corpo[1:len(Corpo) - 1].strip();
-        # boxed arrow com corpo: transforma em expressao se for um return unico
-        if Corpo.startswith("return ") {
-            str R = Corpo[len("return "):].strip();
-            if R.endswith(";") { R = R[0:len(R) - 1] }
-            Corpo = R;
-        }
-    }
-    return [Corpo, Params]
-}
-
-# ---------------------------------------------------------------------------
-# Codigo gerado (Jinga SSR)
+# Codigo gerado
 # ---------------------------------------------------------------------------
 
-# ---------------------------------------------------------------------------
-# Traducao de expressoes de JS/React para Jinga
-# ---------------------------------------------------------------------------
-# O .fhx escreve expressoes no estilo React: `cond ? a : b`, `lista.map(...)`,
-# `x.length`, arrow `e => ...`, `===`/`!==`, `!x`.  A linguagem Jinga nao tem
-# essas formas, entao o transpilador as reduz para construcoes equivalentes.
-# O fazer e generico (nenhum nome de app/campo/rota entra aqui).
-
-# Quebra S em argumentos separados por virgula no nivel 0 (strings contam).
-funct _DividirTopo(str S, str Sep) {
-    list Out = [];
-    str Atual = "";
-    int I = 0;
-    int N = len(S);
-    int Dep = 0;
-    while I < N {
-        str C = S[I];
-        if C == "\"" or C == "'" {
-            str Q = C;
-            int J = I + 1;
-            while J < N and S[J] != Q {
-                if S[J] == "\\" { J = J + 1 }
-                J = J + 1
-            }
-            if J < N { J = J + 1 }
-            Atual = Atual + S[I:J];
-            I = J;
-            continue
-        }
-        if C == "(" or C == "[" or C == "{" { Dep = Dep + 1 }
-        elif C == ")" or C == "]" or C == "}" { Dep = Dep - 1 }
-        if Dep == 0 and I + len(Sep) <= N and S[I:I + len(Sep)] == Sep {
-            Out.append(Atual.strip());
-            Atual = "";
-            I = I + len(Sep);
-            continue
-        }
-        Atual = Atual + C;
-        I = I + 1
-    }
-    if Atual.strip() != "" { Out.append(Atual.strip()) }
-    return Out
-}
-
-# Posicao do operador no nivel 0, ou -1.
-funct _AcharTopo(str S, str Op) {
-    int I = 0;
-    int N = len(S);
-    int Dep = 0;
-    while I < N {
-        str C = S[I];
-        if C == "\"" or C == "'" {
-            str Q = C;
-            int J = I + 1;
-            while J < N and S[J] != Q {
-                if S[J] == "\\" { J = J + 1 }
-                J = J + 1
-            }
-            if J < N { J = J + 1 }
-            I = J;
-            continue
-        }
-        if C == "(" or C == "[" or C == "{" { Dep = Dep + 1 }
-        elif C == ")" or C == "]" or C == "}" { Dep = Dep - 1 }
-        if Dep == 0 and I + len(Op) <= N and S[I:I + len(Op)] == Op { return I }
-        I = I + 1
-    }
-    return -1
-}
-
-# Traduz um ternario JS `cond ? a : b` (o ? de topo mais a esquerda).
-funct _Ternario(str E) {
-    int Q = _AcharTopo(E, "?");
-    if Q < 0 { return E }
-    int D = _AcharTopo(E[Q + 1:], ":");
-    if D < 0 { return E }
-    str Cond = E[0:Q].strip();
-    str Sim = E[Q + 1:Q + 1 + D].strip();
-    str Nao = E[Q + 1 + D + 1:].strip();
-    str C = _TraduzLado(Cond);
-    str A = _TraduzLado(Sim);
-    str B = _TraduzLado(Nao);
-    # Jinga nao tem `?:`; o runtime do JSX tem Se(cond, sim, nao)
-    return "Se(" + C + ", " + A + ", " + B + ")"
-}
-
-funct _TraduzLado(str E) {
-    str T = E.strip();
-    # arrow func: x => corpo  /  (x, y) => corpo
-    int Flecha = _AcharTopo(T, "=>");
-    if Flecha >= 0 {
-        str Cab = T[0:Flecha].strip();
-        str Corpo = T[Flecha + 2:].strip();
-        if Cab.startswith("(") and Cab.endswith(")") { Cab = Cab[1:len(Cab) - 1] }
-        list Params = [];
-        for each P in _DividirTopo(Cab, ",") {
-            list Esp = P.split(" ");
-            str Nome = Esp[len(Esp) - 1].strip();
-            if Nome != "" { Params.append(Nome) }
-        }
-        str Pcsv = ", ".join(Params);
-        return "funct(" + Pcsv + ") { return " + _TraduzLado(Corpo) + " }"
-    }
-    return _TraduzExprJs(T)
-}
-
-# `.map(fn)` -> ParaCada(lista, fn); `.filter(fn)` -> funcao auxiliar;
-# `.length` -> .len()
-funct _TraduzExprJs(str E) {
-    str T = E.strip();
-    if T == "" { return T }
-    # ternario primeiro (menor precedencia)
-    int Q = _AcharTopo(T, "?");
-    if Q >= 0 { return _Ternario(T) }
-    # `a and b or c` (já é Jinga) - deixa
-    # === / !== / !
-    T = T.replace("===", "==").replace("!==", "!=");
-    # .length -> .len()
-    T = T.replace(".length", ".len()");
-    # .map( -> ParaCada(   (genérico: qualquer lista)
-    # procura `.map(` no nivel 0
-    int M = _AcharTopo(T, ".map(");
-    if M >= 0 {
-        str Base = T[0:M].strip();
-        # acha o ) que fecha o .map(
-        int Abre = M + 5;
-        int Dep = 1;
-        int J = Abre;
-        int N = len(T);
-        while J < N and Dep > 0 {
-            str C = T[J];
-            if C == "\"" or C == "'" {
-                str Qq = C;
-                J = J + 1;
-                while J < N and T[J] != Qq {
-                    if T[J] == "\\" { J = J + 1 }
-                    J = J + 1
-                }
-            }
-            elif C == "(" { Dep = Dep + 1 }
-            elif C == ")" { Dep = Dep - 1 }
-            J = J + 1
-        }
-        str Arg = T[Abre:J - 1].strip();
-        str Fn = _TraduzLado(Arg);
-        str Resto = T[J:].strip();
-        str Res = "ParaCada(" + _TraduzExprJs(Base) + ", " + Fn + ")";
-        if Resto != "" { Res = Res + Resto }
-        return Res
-    }
-    # .filter(
-    int Fi = _AcharTopo(T, ".filter(");
-    if Fi >= 0 {
-        str Base2 = T[0:Fi].strip();
-        int Abre2 = Fi + 8;
-        int Dep2 = 1;
-        int J2 = Abre2;
-        int N2 = len(T);
-        while J2 < N2 and Dep2 > 0 {
-            str C2 = T[J2];
-            if C2 == "\"" or C2 == "'" {
-                str Qq = C2;
-                J2 = J2 + 1;
-                while J2 < N2 and T[J2] != Qq {
-                    if T[J2] == "\\" { J2 = J2 + 1 }
-                    J2 = J2 + 1
-                }
-            }
-            elif C2 == "(" { Dep2 = Dep2 + 1 }
-            elif C2 == ")" { Dep2 = Dep2 - 1 }
-            J2 = J2 + 1
-        }
-        str Arg2 = T[Abre2:J2 - 1].strip();
-        str Fn2 = _TraduzLado(Arg2);
-        return "ListaFiltro(" + _TraduzExprJs(Base2) + ", " + Fn2 + ")"
-    }
-    # `!x` unario (fora de !=)
-    if T.startswith("!") {
-        return "not " + _TraduzExprJs(T[1:])
-    }
-    # `a && b` / `a || b` do JS -> and/or
-    int An = _AcharTopo(T, "&&");
-    if An >= 0 { return "(" + _TraduzExprJs(T[0:An]) + " and " + _TraduzExprJs(T[An + 2:]) + ")" }
-    int Ou = _AcharTopo(T, "||");
-    if Ou >= 0 { return "(" + _TraduzExprJs(T[0:Ou]) + " or " + _TraduzExprJs(T[Ou + 2:]) + ")" }
-    # arrow dentro de chamadas: trata argumentos (f(...))
+funct EscCodigo(S) {
+    str T = str(S);
+    T = T.replace("\\", "\\\\");
+    T = T.replace("\"", "\\\"");
+    T = T.replace("\n", "\\n");
+    T = T.replace("\r", "");
     return T
 }
 
-funct TranspilarExpr(str Src) {
-    # 1) traduz construcoes JS/React (ternario, .map, arrow, ===...) para Jinga
-    str Traduzida = _TraduzExprJs(Src);
-    # 2) parametros de funct anonimo (`funct(T) { ... }`) viram escopo
-    list EscopoAntigo = EscopoAtual;
-    list NovoEscopo = [];
-    int Fn = Traduzida.find("funct(");
-    if Fn >= 0 {
-        int Fe = Traduzida.find(")", Fn);
-        if Fe > Fn {
-            str Cab = Traduzida[Fn + 6:Fe].strip();
-            for each P in _DividirTopo(Cab, ",") {
-                list Esp = P.split(" ");
-                str Nome = Esp[len(Esp) - 1].strip();
-                if Nome != "" { NovoEscopo.append(Nome) }
-            }
-        }
-    }
-    if len(NovoEscopo) > 0 { EscopoAtual = NovoEscopo }
-    # 3) JSX dentro da expressao (ex.: lista.map(x => <Li/>))
-    str R = Transpilar(Traduzida, "")[0];
-    R = R.replace("@@JSX_IMPORT@@\n", "");
-    EscopoAtual = EscopoAntigo;
-    return R
-}
-
-funct CodigoFilhos(ListaKids, Est, EstEscopo = []) {
-    list Itens = [];
-    for each K in ListaKids {
-        str Tipo = K[0];
-        if Tipo == "text" { Itens.append("\"" + EscCodigo(K[1]) + "\"") }
-        elif Tipo == "expr" { Itens.append(TranspilarExpr(K[1])) }
-        elif Tipo == "el" or Tipo == "frag" { Itens.append(CodigoElemento(K, Est, EstEscopo)) }
-    }
-    return "[" + ", ".join(Itens) + "]"
-}
-
-# Props do elemento: gera o dict Jinga {chave: valor}.
-# - spread `{...x}` -> _JsxSpread
-# - atributo com expressao ligada a estado -> {"fl-<chave>": "<expr>"}
-#   (o motor do cliente le `fl-<chave>` de volta; o nome e derivado do
-#   atributo, nada fixo por nome de campo)
-# - evento `onAlgumaCoisa={...}` -> {"fl-on": "<evento>|<expr>|<params>",
-#   "data-fl-on" nao): o handler vai para o motor do cliente.
-#   formato: "on:click|acao|<params csv>" — sem tabela de eventos.
-# - strings/booleans/expressoes normais -> como estao
-funct CodigoProps(ListaAttrs, list Est, EstEscopo = []) {
+funct CodigoProps(ListaAttrs) {
     list Normais = [];
     list Spreads = [];
     for each A in ListaAttrs {
@@ -778,293 +270,90 @@ funct CodigoProps(ListaAttrs, list Est, EstEscopo = []) {
         str Tipo = A[1];
         str Valor = A[2];
         if Nome == "..." { Spreads.append(Valor); continue }
-        str NomeAttr = Nome;
-        if NomeAttr == "className" { NomeAttr = "class" }
-        if NomeAttr == "htmlFor" { NomeAttr = "for" }
-        bool EhEvento = (props_eh_evento(Nome) and Tipo == "expr");
-        if EhEvento {
-            list H = LerHandlerEvento(TranspilarExpr(Valor));
-            str Acao = H[0];
-            list Params = H[1];
-            str Ev = Nome[2:].lower();
-            str ParamsCsv = ",".join(Params);
-            str Cmd = Ev + "|" + Acao + "|" + ParamsCsv;
-            Normais.append("\"data-fl-on\": \"" + EscCodigo(Cmd) + "\"");
-            continue
-        }
-        if Tipo == "expr" and UsaEstado(Valor, Est, EstEscopo) {
-            str Chave = ChaveLigacao(NomeAttr);
-            Normais.append("\"data-fl-" + Chave + "\": \"" + EscCodigo(Valor.strip()) + "\"");
-            if len(EstEscopo) > 0 {
-                str Var = EstEscopo[0];
-                Normais.append("\"data-fl-var\": \"" + EscCodigo(Var) + "\"")
-            }
-            continue
-        }
-        if Tipo == "str" { Normais.append("\"" + NomeAttr + "\": \"" + EscCodigo(Valor) + "\"") }
-        elif Tipo == "expr" { Normais.append("\"" + NomeAttr + "\": " + TranspilarExpr(Valor)) }
-        else { Normais.append("\"" + NomeAttr + "\": True") }
+        if Tipo == "str" { Normais.append("\"" + Nome + "\": \"" + EscCodigo(Valor) + "\"") }
+        elif Tipo == "expr" { Normais.append("\"" + Nome + "\": " + TranspilarExpr(Valor)) }
+        else { Normais.append("\"" + Nome + "\": True") }
     }
     str Code = "{" + ", ".join(Normais) + "}";
     for each Sp in Spreads { Code = "_JsxSpread(" + Code + ", " + Sp + ")" }
     return Code
 }
 
-funct props_eh_evento(Nome) {
-    # convencao JSX/React: tudo que comeca com "on" e seguido de Maiuscula
-    # (onClick, onChange, onInput, onMouseEnter, onKeyDown, ...)
-    if Nome.startswith("on") == False or len(Nome) < 3 { return False }
-    str C = Nome[2];
-    if C != C.lower() { return True }
-    return False
+# Coleta o codigo de uma expressao JSX (o "Transpilar" de arquivo inteiro
+# devolve um import no topo; expressao nao pode levar isso).
+funct TranspilarExpr(str Src) {
+    str R = Transpilar(Src)[0];
+    R = R.replace("@@JSX_IMPORT@@\n", "");
+    return R
 }
-
-# Filhos que sao uma unica expressao simples de estado: vira data-fl-text
-# no pai para o cliente atualizar o texto (generico: qualquer expressao que
-# cite estado, desde que nao tenha chamada de funcao/bloco).
-funct _FilhoTextoExpr(Node, list Est, EstEscopo = []) {
-    if Node[0] != "el" { return "" }
-    list Kids = Node[3];
-    if len(Kids) != 1 { return "" }
-    if Kids[0][0] != "expr" { return "" }
-    str E = Kids[0][1].strip();
-    if E.find(" ") >= 0 or E.find("(") >= 0 or E.find("==") >= 0 { return "" }
-    if UsaEstado(E, Est, EstEscopo) == False { return "" }
-    return E
-}
-
-funct CodigoElemento(Node, list Est, EstEscopo = []) {
-    str Tipo = Node[0];
-    if Tipo == "frag" { return "_JsxFrag(" + CodigoFilhos(Node[1], Est, EstEscopo) + ")" }
-    str Nome = Node[1];
-    str Props = CodigoProps(Node[2], Est, EstEscopo);
-    str K = CodigoFilhos(Node[3], Est, EstEscopo);
-    str Txt = _FilhoTextoExpr(Node, Est, EstEscopo);
-    if Txt != "" {
-        if Props == "{}" { Props = "{\"data-fl-text\": \"" + EscCodigo(Txt) + "\"}" }
-        else { Props = Props.replace("}", ", \"data-fl-text\": \"" + EscCodigo(Txt) + "\"}", 1) }
+funct CodigoFilhos(ListaKids) {
+    list Itens = [];
+    for each K in ListaKids {
+        str Tipo = K[0];
+        if Tipo == "text" { Itens.append("\"" + EscCodigo(K[1]) + "\"") }
+        elif Tipo == "expr" { Itens.append(TranspilarExpr(K[1])) }
+        elif Tipo == "el" or Tipo == "frag" { Itens.append(CodigoElemento(K)) }
     }
+    return "[" + ", ".join(Itens) + "]"
+}
+
+funct CodigoElemento(Node) {
+    str Tipo = Node[0];
+    if Tipo == "frag" { return "_JsxFrag(" + CodigoFilhos(Node[1]) + ")" }
+    str Nome = Node[1];
+    str Props = CodigoProps(Node[2]);
+    str K = CodigoFilhos(Node[3]);
     if EhComponente(Nome) { return "_JsxComp(" + Nome + ", " + Props + ", " + K + ")" }
     return "_JsxTag(\"" + Nome.lower() + "\", " + Props + ", " + K + ")"
 }
 
-# Tag HTML conhecida: a lista e so a nomeacao de tags do HTML (nao e
-# tabela de comportamento).  Nomes minusculos sao sempre tag; nomes
-# maiusculos que nao sejam tags conhecidas sao componentes.
-funct EhTagConhecida(Nome) {
-    str N = Nome.lower();
-    if N == "" { return False }
-    # tags HTML: minuscula do nome; "Div", "H1", "P"... sao conhecidas
-    list Tags = ["div", "span", "p", "h1", "h2", "h3", "h4", "h5", "h6", "a",
-        "header", "nav", "main", "footer", "section", "article", "aside", "ul", "ol", "li",
-        "table", "thead", "tbody", "tr", "th", "td", "form", "label", "input", "button",
-        "select", "textarea", "option", "img", "br", "hr", "strong", "em", "b", "i", "code",
-        "pre", "small", "mark", "figure", "figcaption", "video", "audio", "canvas", "iframe",
-        "blockquote", "dl", "dt", "dd", "details", "summary", "dialog", "fieldset", "legend",
-        "source", "track", "wbr", "area", "base", "col", "embed", "link", "meta", "script",
-        "style", "title", "head", "body", "html"]
-    for each T in Tags { if N == T { return True } }
-    return False
-}
-
-funct EhComponente(Nome) {
-    if Nome == "" { return False }
-    str Base = Nome;
-    int P = Nome.find(".");
-    if P >= 0 { Base = Nome[0:P] }
-    if Base == "" { return False }
-    str C = Base[0];
-    if C.lower() == C { return False }
-    if EhTagConhecida(Base) == True { return False }
-    return True
-}
-
 # ---------------------------------------------------------------------------
-# Contexto: `<` inicia JSX?
+# Contexto: `<` inicia JSX? (regex)
 # ---------------------------------------------------------------------------
 
-R_PRE_JSX = regex.compile(r"(?:^|[\s=(\[{:?;,])\s*$");
+# Um `<` inicia JSX se vier depois de espaco, inicio ou de um dos
+# simbolos que esperam expressao: = ( , [ { : ? ;
+R_PRE_JSX = regex.compile(r"(?:^|[\s=(\[{:?;])\s*$");
+
+# O proprio "<" + (letra | '_' | '>')
 R_INICIO_JSX = regex.compile(r"^<(?:[A-Za-z_]|>)");
 
 funct InicioJsx(Src, I) {
     if I >= len(Src) or Src[I] != "<" { return False }
     str Resto = Src[I:];
     if R_INICIO_JSX.search(Resto) == False { return False }
+    # contexto: o texto antes de I termina em delimitador
     str Antes = Src[0:I];
     return R_PRE_JSX.search(Antes) == True
 }
 
+# ---------------------------------------------------------------------------
+# Ponto de entrada: Transpilar(texto) -> [texto_novo, alterou]
+# ---------------------------------------------------------------------------
+
+# Tokens que nao devem ser varridos: comentarios (# ate o fim da linha) e
+# strings.  A regex pula esses trechos (ver Transpilar).
 R_COMENTARIO = regex.compile(r"#[^\n]*");
 R_STRING = regex.compile("\x22(?:[^\x22\\\\]|\\\\.)*\x22|\x27(?:[^\x27\\\\]|\\\\.)*\x27");
 
-# ---------------------------------------------------------------------------
-# Pre-processamento do .fhx para o SSR
-# ---------------------------------------------------------------------------
-funct PreProcessarCliente(str Src, list Est, list Hnds) {
-    str S = Src;
-    # 1) esvazia o corpo dos handlers do cliente, do ultimo para o primeiro
-    #    (posicoes do LeHandlers no texto original).
-    int K = len(Hnds) - 1;
-    while K >= 0 {
-        list H = Hnds[K];
-        int CorpoIni = H[4];
-        int Fecha = H[5];
-        S = S[0:CorpoIni] + "" + S[Fecha:]
-        K = K - 1
-    }
-    # 2) 'use client' vira comentario (nao e codigo)
-    int Ic = S.find("'use client'");
-    if Ic < 0 { Ic = S.find("\"use client\"") }
-    if Ic >= 0 {
-        int Ln = S.rfind("\n", 0, Ic);
-        if Ln < 0 { Ln = 0 }
-        int FimLinha = S.find("\n", Ic);
-        if FimLinha < 0 { FimLinha = len(S) }
-        str Quebra = "\n";
-        if Ln == 0 and Ic == 0 { Quebra = "" }
-        S = S[0:Ln] + Quebra + "# use client" + S[FimLinha:]
-    }
-    # 3) `const [nome, setNome] = useX(init)` -> `nome = init`
-    #    (passa por trechos: strings e comentarios sao copiados iguais)
-    str Out = "";
-    int I = 0;
-    int N = len(S);
-    while I < N {
-        if S[I] == "#" {
-            int Fim = S.find("\n", I);
-            if Fim < 0 { Fim = N }
-            Out = Out + S[I:Fim];
-            I = Fim;
-            continue
-        }
-        if S[I] == "\"" or S[I] == "'" {
-            str Q = S[I];
-            int J = I + 1;
-            while J < N and S[J] != Q {
-                if S[J] == "\\" { J = J + 1 }
-                J = J + 1
-            }
-            if J < N { J = J + 1 }
-            Out = Out + S[I:J];
-            I = J;
-            continue
-        }
-        if S[I] == "c" and S[I:I + 6] == "const " {
-            # hook `const [a, setA] = useX(init)`
-            int Ab = S.find("[", I);
-            int Fe = S.find("]", Ab);
-            int Eq = S.find("=", Fe);
-            int Us = S.find("use", Eq);
-            int Par = S.find("(", Us);
-            if Ab > 0 and Fe > Ab and Eq > Fe and Us > Eq and Par > Us and Us - Eq < 6 {
-                str Cab = S[Ab + 1:Fe];
-                list Nomes = Cab.split(",");
-                if len(Nomes) == 2 {
-                    int J = Par + 1;
-                    int Dep = 1;
-                    int Ini = J;
-                    while J < N && Dep > 0 {
-                        str C = S[J];
-                        if C == "\"" or C == "'" {
-                            str Q = C;
-                            J = J + 1;
-                            while J < N and S[J] != Q {
-                                if S[J] == "\\" { J = J + 2 } else { J = J + 1 }
-                            }
-                            if J < N { J = J + 1 }
-                            continue
-                        }
-                        if C == "(" { Dep = Dep + 1 }
-                        elif C == ")" { Dep = Dep - 1 }
-                        J = J + 1
-                    }
-                    # o estado no SSR: `nome = init` (mesmo texto que o hook)
-                    str Val = S[Ini:J - 1].strip();
-                    # SSR "RENDER": inicializa o estado com INIT do hook
-                    str Nome = Nomes[0].strip();
-                    Out = Out + Nome + " = " + Val;
-                    # tenta alinhar a linha: come o resto ate fim da linha
-                    int FimL = S.find("\n", J);
-                    if FimL < 0 { FimL = N }
-                    I = FimL;
-                    continue
-                }
-            }
-            # `const outras = expr` -> `outras = expr`
-            int NomeOk = 0;
-            int Jn = I + 6;
-            while Jn < N and (S[Jn] == " " or S[Jn] == "\t") { Jn = Jn + 1 }
-            if Jn < N and ((S[Jn] >= "a" and S[Jn] <= "z") or S[Jn] == "_") {
-                Out = Out + "";
-                I = Jn;
-                continue
-            }
-        }
-        Out = Out + S[I];
-        I = I + 1
-    }
-    return Out
-}
-
-# ---------------------------------------------------------------------------
-# Ponto de entrada: Transpilar(texto) -> [texto_novo, alterou, cliente]
-# ---------------------------------------------------------------------------
-#
-# cliente = {"use_client": bool, "estados": [[nome, setter, init, hook]],
-#            "handlers": [[nome, params, corpo_js]],
-#            "erros": [mensagens]}
-dict ClienteAtual = {};
-list ClienteUltimo = ["", [], [], []];
-int TranspProfundidade = 0;
-# estado e escopo herdados pela transpilacao aninhada (expressoes dentro do
-# JSX chamam Transpilar de novo; o estado da pagina e os parametros de
-# arrow/ParaCada precisam continuar visiveis)
-list EstAtual = [];
-list EscopoAtual = [];
-
-funct Transpilar(str Src, Caminho = "") {
-    bool Raiz = TranspProfundidade == 0;
-    list Erros = [];
-    str SrcCli = Src;
-    list Est = [];
-    list Hnds = [];
-    dict Cliente = {"use_client": False, "estados": [], "handlers": [], "erros": []};
-    if Raiz == True {
-        Cliente["use_client"] = EhUseClient(Src);
-        list REst = LeEstados(Src);
-        if len(REst) > 0 and type(REst[0]) == "str" and REst[0] == "erro" {
-            Erros.append(REst[1])
-        } else {
-            Est = REst
-        }
-        for each E in Est { Cliente["estados"].append(E) }
-        EstAtual = Est;
-        EscopoAtual = [];
-        Hnds = LeHandlers(Src, Est);
-        for each H in Hnds {
-            str CorpoJs = JsDoCorpo(H[2], Est);
-            Cliente["handlers"].append([H[0], H[1], CorpoJs])
-        }
-        if len(Est) > 0 or len(Hnds) > 0 {
-            SrcCli = PreProcessarCliente(Src, Est, Hnds)
-        }
-        ClienteUltimo = [Cliente["use_client"], Cliente["estados"], Cliente["handlers"], Erros]
-    }
-    TranspProfundidade = TranspProfundidade + 1;
+funct Transpilar(Src) {
+    int N = len(Src);
     int I = 0;
     list Out = [];
     bool Alterou = False;
     bool UsouJsx = False;
-    int Ncli = len(SrcCli);
-    while I < Ncli {
-        str Resto = SrcCli[I:];
-        if Resto.startswith("#") {
+    while I < N {
+        # comentario: copia inteiro
+        str Resto = Src[I:];
+        c = R_COMENTARIO.match(Resto);
+        if c == True {
             int Fim = Resto.find("\n");
             if Fim < 0 { Fim = len(Resto) }
             Out.append(Resto[0:Fim]);
             I = I + Fim;
             continue
         }
+        # string tripla (aspas-triplas), com ou sem prefixo f: copia inteira
         str Tripla = "";
         if Resto.startswith('"""') { Tripla = '"""' }
         elif Resto.startswith("'''") { Tripla = "'''" }
@@ -1079,7 +368,12 @@ funct Transpilar(str Src, Caminho = "") {
             I = I + FimT;
             continue
         }
-        if SrcCli[I] == "\"" or SrcCli[I] == "'" {
+        # string simples: copia inteira
+        s = R_STRING.match(Resto);
+        if s == True {
+            str T = Resto;
+            int Fim2 = T.find("\n");
+            # a string pode ser multilinha? nao em jinga; corta no fim
             list M = R_STRING.findall(Resto);
             if len(M) > 0 {
                 Out.append(M[0]);
@@ -1087,32 +381,30 @@ funct Transpilar(str Src, Caminho = "") {
                 continue
             }
         }
-        if SrcCli[I] == "<" and InicioJsx(SrcCli, I) == True {
-            dict E = {"s": SrcCli, "i": I, "erro": ""};
-            list Node = LerElemento(E);
-            if E["erro"] == "" {
-                str Code = CodigoElemento(Node, Est, EscopoAtual);
+        if Src[I] == "<" and InicioJsx(Src, I) == True {
+            dict Est = {"s": Src, "i": I, "erro": ""};
+            list Node = LerElemento(Est);
+            if Est["erro"] == "" {
+                str Code = CodigoElemento(Node);
                 if Code != "" {
                     Out.append(Code);
-                    I = E["i"];
+                    I = Est["i"];
                     Alterou = True;
                     UsouJsx = True;
                     continue
                 }
-            } else {
-                Erros.append("JSX em " + str(Caminho) + " pos " + str(I) + ": " + E["erro"])
             }
         }
-        Out.append(SrcCli[I]);
+        Out.append(Src[I]);
         I = I + 1
     }
     str Final = "".join(Out);
     if UsouJsx == True {
+        # o import do runtime jsx e inserido pelo build, com o caminho
+        # relativo correto a partir do arquivo gerado (ver flast-build.pr).
         Final = "@@JSX_IMPORT@@\n" + Final
     }
-    TranspProfundidade = TranspProfundidade - 1;
-    Cliente["erros"] = Erros;
-    return [Final, Alterou, Cliente]
+    return [Final, Alterou]
 }
 
 # ---------------------------------------------------------------------------
@@ -1127,11 +419,7 @@ funct Principal() {
     }
     str Arq = Args[1];
     str Src = os.readFile(Arq);
-    list R = Transpilar(Src, Arq);
-    if len(R[2]["erros"]) > 0 {
-        for each E in R[2]["erros"] { post("erro: " + E) }
-        sys.exit(1)
-    }
+    list R = Transpilar(Src);
     int SaidaPos = -1;
     int I = 0;
     while I < len(Args) {

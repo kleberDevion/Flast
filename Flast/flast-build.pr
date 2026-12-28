@@ -14,9 +14,6 @@ import sys
 import regex
 
 from './flast-jsx' import Transpilar
-from './flast-jsx' import ClienteUltimo
-str ProjAbsAtual = "";
-str GeradoAtual = "";
 from './flast-config' import Ler as LerConfig
 
 # ---------------------------------------------------------------------------
@@ -115,16 +112,7 @@ funct ComImportJsx(str Codigo, str Rel) {
     str Cod = Codigo.replace(".fhx' import", ".pr' import");
     Cod = Cod.replace(".fhx\" import", ".pr\" import");
     if Cod.find("@@JSX_IMPORT@@") < 0 { return Cod }
-    # Na linha gerada pelo transpilador nao se adivinha o que foi usado:
-    # importa o runtime do JSX e os nomes que apareceram no codigo gerado.
-    str Linha = "from 'Flast.jsx' import _JsxTag, _JsxComp, _JsxFrag, _JsxSpread, ParaCada, Se, Cond, Filhos";
-    str Corpo = Cod.replace("@@JSX_IMPORT@@\n", "");
-    # nomes do runtime que o codigo gerado realmente chama
-    list Usados = [];
-    for each N in ["_JsxTag", "_JsxComp", "_JsxFrag", "_JsxSpread", "ParaCada", "Se", "Cond", "Filhos", "ListaFiltro"] {
-        if Corpo.find(N + "(") >= 0 or Corpo.find(N + " (") >= 0 { Usados.append(N) }
-    }
-    if len(Usados) > 0 { Linha = "from 'Flast.jsx' import " + ", ".join(Usados) }
+    str Linha = "from 'Flast.jsx' import _JsxTag, _JsxComp, _JsxFrag, _JsxSpread, ParaCada, Cond";
     return Cod.replace("@@JSX_IMPORT@@", Linha)
 }
 funct CopiaTranspilando(SrcDir, DestDir, Rel, Contador) {
@@ -368,8 +356,6 @@ funct BuildNext(ProjAbs, SoRotas, SemJsx) {
         return Null
     }
     str Gerado = ProjAbs + "/.gerado";
-    ProjAbsAtual = ProjAbs;
-    GeradoAtual = Gerado;
     if os.exists(Gerado) == True { os.rmdir(Gerado, True) }
     os.mkdir(Gerado + "/src", True);
     # copia o projeto inteiro (src/ e o resto) para .gerado, transpilando .fhx
@@ -388,228 +374,6 @@ funct BuildNext(ProjAbs, SoRotas, SemJsx) {
 }
 # Transpila a arvore src/ inteira para .gerado/src, preservando a profundidade
 # (os imports relativos entre arquivos do app continuam valendo).
-# ---------------------------------------------------------------------------
-# JS do cliente gerado a partir do 'use client' / useState / handlers do .fhx
-# ---------------------------------------------------------------------------
-# Cada pagina com interatividade ganha /static/__flast/<rota>.js, que o
-# proprio Flast injeta em Ctx["script"] da pagina (no .fhx gerado).  O JS e
-# gerado pelo build, nao escritos a mao.
-#   RotaDaPagina: src/pages/index.fhx -> "/"; src/pages/api/x -> nao pagina
-funct RotaPage(ProjAbs, ArqAbs) {
-    # calcula a rota URL: src/pages/<...>.fhx -> /<...>
-    str Base = ProjAbs + "/src/pages/";
-    if ArqAbs.startswith(Base) == False { return "" }
-    str Rel = ArqAbs[len(Base):];
-    Rel = Rel.replace(".fhx", "").replace(".pr", "");
-    if Rel.endswith("/index") { Rel = Rel[0:len(Rel) - 6] }
-    if Rel == "index" { Rel = "" }
-    # route group (x) e ignored
-    list Segs = Rel.split("/");
-    list So = [];
-    for each G in Segs {
-        if G.strip() == "" { continue }
-        if G.startswith("(") and G.endswith(")") { continue }
-        So.append(G)
-    }
-    if len(So) == 0 { return "/" }
-    return "/" + "/".join(So)
-}
-
-# ---------------------------------------------------------------------------
-# Motor do cliente (generico)
-# ---------------------------------------------------------------------------
-# Nada aqui conhece nomes de estado, campos, eventos ou rotas.  O transpilador
-# (.fhx) emite no HTML:
-#   data-fl-<atributo>="<expressao>"   para todo atributo cuja expressao
-#                                      usa um estado declarado no .fhx
-#   data-fl-text="<expressao>"         quando o filho do elemento e uma
-#                                      expressao de estado
-#   data-fl-on="<evento>|<expressao>|<params>"  para `onEvento={...}`
-# O cliente abaixo so obedece a esses atributos, avaliando a expressao do
-# usuario no navegador.  Nao existe fallback silencioso: erro vira excecao.
-
-# Converte uma expressao Jinga (o que o usuario escreveu no .fhx) para JS:
-#   True/False/Null -> true/false/null
-#   `a and b or c`  -> `(a ? b : c)`
-#   `x == y` etc.    ficam como estao (dentro de Function('with(state)') os
-#                    nomes de estado funcionam; `==`, `!=`, `?` e `and`/`or`/
-#                    `not` sao traduzidos se aparecerem)
-funct _TraduzExprJinga(str E, list Est) {
-    str J = E.strip();
-    J = J.replace("True", "true").replace("False", "false").replace("Null", "null");
-    # and/or do Jinga -> JS (curto-circuito com pilha simples)
-    int Pa = J.find(" and ");
-    int Po = J.find(" or ");
-    if Pa >= 0 and Po >= 0 {
-        str Cond = J[0:Pa].strip();
-        str Sim = J[Pa + 5:Po].strip();
-        str Nao = J[Po + 4:].strip();
-        return "(" + Cond + " ? " + Sim + " : " + Nao + ")"
-    }
-    if Pa >= 0 {
-        str A = J[0:Pa].strip();
-        str B = J[Pa + 5:].strip();
-        return "(" + A + " && " + B + ")"
-    }
-    if Po >= 0 {
-        str A2 = J[0:Po].strip();
-        str B2 = J[Po + 4:].strip();
-        return "(" + A2 + " || " + B2 + ")"
-    }
-    return J
-}
-
-# Troca identificadores de estado por state["x"] fora de strings.
-funct _SubstEst(str Lin, list Nomes) {
-    str Out = "";
-    int I = 0;
-    int N = len(Lin);
-    while I < N {
-        if Lin[I] == "\"" or Lin[I] == "'" {
-            str Q = Lin[I];
-            int J = I + 1;
-            while J < N and Lin[J] != Q {
-                if Lin[J] == "\\" { J = J + 1 }
-                J = J + 1
-            }
-            if J < N { J = J + 1 }
-            Out = Out + Lin[I:J];
-            I = J;
-            continue
-        }
-        if (Lin[I] >= "a" and Lin[I] <= "z") or (Lin[I] >= "A" and Lin[I] <= "Z") or Lin[I] == "_" {
-            int J = I;
-            while J < N and ((Lin[J] >= "a" and Lin[J] <= "z") or (Lin[J] >= "A" and Lin[J] <= "Z") or (Lin[J] >= "0" and Lin[J] <= "9") or Lin[J] == "_") { J = J + 1 }
-            str Ident = Lin[I:J];
-            bool EhEst = False;
-            for each Nome in Nomes { if Ident == Nome { EhEst = True } }
-            if EhEst == True { Out = Out + "state[" + "\"" + Ident + "\"" + "]" } else { Out = Out + Ident }
-            I = J;
-            continue
-        }
-        Out = Out + Lin[I];
-        I = I + 1
-    }
-    return Out
-}
-
-# Corpo do handler (Jinga escrito pelo usuario) -> JS.
-#   setter(expr)            -> state["nome"] = (expr);  (setter -> estado)
-#   navigate("/x", v)       -> location.href = ...
-#   resto linha a linha: passa por _TraduzExprJinga + substituicao de estado
-funct _CorpoHandlerJs(str Corpo, list Est, list Nomes) {
-    str J = Corpo;
-    # setters do useState -> state["nome"] =
-    for each E in Est {
-        str Setter = E[1];
-        list Partes = Setter.split(".");
-        str Final = Partes[len(Partes) - 1];
-        if Final.find("set") == 0 and len(Final) > 3 {
-            str Nome = E[0];
-            J = J.replace(Final + "(", "state[" + "\"" + Nome + "\"" + "] = (")
-        }
-    }
-    return J
-}
-
-# Emite /static/__flast/<rota>.js.  Cliente = dict:
-#   {"use_client": bool, "estados": [[nome, setter, init, hook]],
-#    "handlers": [[nome, params, corpo_js]], "erros": [...]}
-funct EmiteJsCliente(str Rota, Cliente, str StaticDir) {
-    list Est = Cliente["estados"];
-    list Hnd = Cliente["handlers"];
-    str Out = "";
-    Out = Out + "/* GERADO por jinga Flast/flast-build.pr (Cliente) — nao edite a mao. */\n";
-    Out = Out + "(function () {\n";
-    Out = Out + "  var state = {};\n";
-    list ListaEstados = [];
-    for each E in Est {
-        str Nome = E[0];
-        ListaEstados.append(Nome);
-        str JsInit = _TraduzExprJinga(E[2], Est);
-        Out = Out + "  state[" + "\"" + Nome + "\"" + "] = " + JsInit + ";\n";
-    }
-    Out = Out + "  function compile(expr) {\n";
-    Out = Out + "    return new Function('state', 'e', 'with (state) { return (' + expr + '); }');\n";
-    Out = Out + "  }\n";
-    Out = Out + "  function evalExpr(expr, e) {\n";
-    Out = Out + "    return compile(expr)(state, e);\n";
-    Out = Out + "  }\n";
-    Out = Out + "  function render() {\n";
-    # data-fl-*: o atributo depois de "data-fl-" e o nome do atributo real na
-    # pagina (class, value, disabled, checked, ...).  Para atributos DOM
-    # booleanos/propriedades, o motor tenta a propriedade do elemento; se nao
-    # houver, usa setAttribute/removeAttribute.
-    Out = Out + "    var nodes = document.querySelectorAll('[data-fl-attr]');\n";
-    Out = Out + "    nodes.forEach(function (el) {\n";
-    Out = Out + "      var items = (el.getAttribute('data-fl-attr') || '').split(',');\n";
-    Out = Out + "      items.forEach(function (pair) {\n";
-    Out = Out + "        if (!pair) return;\n";
-    Out = Out + "        var kv = pair.split('=');\n";
-    Out = Out + "        var nome = kv[0];\n";
-    Out = Out + "        var v = evalExpr(el.getAttribute('data-fl-' + nome), null);\n";
-    Out = Out + "        if (v === undefined) return;\n";
-    Out = Out + "        if (nome === 'class') { el.className = v; return; }\n";
-    Out = Out + "        if (nome === 'value' && 'value' in el) { if (el.value !== String(v)) el.value = v; return; }\n";
-    Out = Out + "        if (nome === 'checked' && 'checked' in el) { el.checked = !!v; return; }\n";
-    Out = Out + "        if (nome === 'disabled' && 'disabled' in el) { el.disabled = !!v; return; }\n";
-    Out = Out + "        if (v === false || v === null || v === undefined) el.removeAttribute(nome);\n";
-    Out = Out + "        else if (v === true) el.setAttribute(nome, nome);\n";
-    Out = Out + "        else el.setAttribute(nome, String(v));\n";
-    Out = Out + "      });\n";
-    Out = Out + "    });\n";
-    Out = Out + "    document.querySelectorAll('[data-fl-text]').forEach(function (el) {\n";
-    Out = Out + "      var v = evalExpr(el.getAttribute('data-fl-text'), null);\n";
-    Out = Out + "      if (v !== undefined) el.textContent = v;\n";
-    Out = Out + "    });\n";
-    Out = Out + "  }\n";
-    Out = Out + "  var handlers = {};\n";
-    for each H in Hnd {
-        str Nome = H[0];
-        str Params = H[1];
-        str Corpo = H[2];
-        list P = [];
-        if Params.strip() != "" {
-            for each X in Params.split(",") { P.append(X.strip()) }
-        }
-        Out = Out + "  handlers[" + "\"" + Nome + "\"" + "] = function (" + ", ".join(P) + ") {\n";
-        for each C in Corpo.split("\n") {
-            str Lin = _CorpoHandlerJs(C, Est, ListaEstados);
-            if Lin.strip() != "" { Out = Out + "    " + _SubstEst(Lin, ListaEstados) + ";\n" }
-        }
-        Out = Out + "    render();\n";
-        Out = Out + "  };\n";
-    }
-    # data-fl-on="evento|expressao|params": o evento e o nome DOM (click,
-    # input, change, submit, ...), a expressao e a do usuario (com e/args).
-    Out = Out + "  document.querySelectorAll('[data-fl-on]').forEach(function (el) {\n";
-    Out = Out + "    var raw = el.getAttribute('data-fl-on');\n";
-    Out = Out + "    var parts = raw.split('|');\n";
-    Out = Out + "    var ev = parts[0], acao = parts[1], pnames = parts[2];\n";
-    Out = Out + "    var args = pnames ? pnames.split(',') : [];\n";
-    Out = Out + "    el.addEventListener(ev, function (e) {\n";
-    Out = Out + "      if (ev === 'submit') e.preventDefault();\n";
-    Out = Out + "      var fn = acao.split('(')[0].trim();\n";
-    Out = Out + "      var par = acao.match(/^(.*)\\((.*)\\)$/);\n";
-    Out = Out + "      if (handlers[fn]) {\n";
-    Out = Out + "        handlers[fn].apply(null, [e].concat(args.map(function (n) { return evalExpr(n, e); })));\n";
-    Out = Out + "        return;\n";
-    Out = Out + "      }\n";
-    Out = Out + "      if (par) { evalExpr(par[2], e); render(); return; }\n";
-    Out = Out + "      throw new Error('flast: handler nao encontrado: ' + acao);\n";
-    Out = Out + "    });\n";
-    Out = Out + "  });\n";
-    Out = Out + "  render();\n";
-    Out = Out + "})();\n";
-    str NomeArq = Rota;
-    if NomeArq == "/" { NomeArq = "index" }
-    NomeArq = NomeArq.strip("/").replace("/", "_");
-    str Dest = StaticDir + "/__flast";
-    if os.isdir(Dest) == False { os.mkdir(Dest, True) }
-    os.writeFile(Dest + "/" + NomeArq + ".js", Out);
-    return "/static/__flast/" + NomeArq + ".js"
-}
-
 funct CopiaTranspilandoRec(SrcDir, DestDir, Rel, Contador) {
     if os.isdir(DestDir) == False { os.mkdir(DestDir, True) }
     list Itens = os.ls(SrcDir);
@@ -624,59 +388,20 @@ funct CopiaTranspilandoRec(SrcDir, DestDir, Rel, Contador) {
         str DestArq = DestDir + "/" + Nome;
         if Nome.endswith(".fhx") {
             str Src = os.readFile(SrcDir + "/" + Nome);
-            list R = Transpilar(Src, SrcDir + "/" + Nome);
-            str Cod = R[0];
-            # erros de transpilacao sao fatais (nada de descartar em silencio)
-            list Erros = R[2]["erros"];
-            if len(Erros) > 0 {
-                for each E in Erros { post("flast: erro: " + E) }
-                sys.exit(1)
-            }
-            # 'use client' / estado: gera o JS do cliente e injeta o <script>
-            if R[2]["use_client"] == True {
-                str Rota = RotaPage(ProjAbsAtual, SrcDir + "/" + Nome);
-                if Rota != "" {
-                    str PastaStatic = ProjAbsAtual + "/static";
-                    if os.isdir(PastaStatic) == False { os.mkdir(PastaStatic, True) }
-                    str Url = EmiteJsCliente(Rota, R[2], PastaStatic);
-                    Cod = InjetaScript(Cod, Url)
-                }
-            }
+            list R = Transpilar(Src);
             str DestPr = DestDir + "/" + Nome[0:len(Nome) - 4] + ".pr";
-            os.writeFile(DestPr, ComImportJsx(Cod, Rel));
+            os.writeFile(DestPr, ComImportJsx(R[0], Rel));
             Contador[0] = Contador[0] + 1;
             continue
         }
         if Nome.endswith(".pr") {
             str Src = os.readFile(SrcDir + "/" + Nome);
-            list R = Transpilar(Src, SrcDir + "/" + Nome);
-            list Erros = R[2]["erros"];
-            if len(Erros) > 0 {
-                for each E in Erros { post("flast: erro: " + E) }
-                sys.exit(1)
-            }
+            list R = Transpilar(Src);
             os.writeFile(DestArq, ComImportJsx(R[0], Rel));
             continue
         }
     }
     return Contador[0]
-}
-
-# Injeta `Ctx["script"] = [Url]` antes do primeiro `return` de Render.
-# (Se nao houver Render, avisa e nao injeta.)
-funct InjetaScript(str Cod, str Url) {
-    int Pos = Cod.find("funct Render");
-    int Ret = -1;
-    if Pos >= 0 { Ret = Cod.find("return ", Pos) }
-    if Ret < 0 { Ret = Cod.find("return ") }
-    if Ret < 0 {
-        post("flast: aviso: .fhx com 'use client' sem return -> script nao injetado");
-        return Cod
-    }
-    int Ln = Cod.rfind("\n", 0, Ret);
-    if Ln < 0 { Ln = 0 }
-    str Inj = "    Ctx[\"script\"] = [\"" + Url + "\"];\n";
-    return Cod[0:Ln + 1] + Inj + Cod[Ln + 1:]
 }
 funct Principal() {
     list Args = sys.argv;

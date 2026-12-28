@@ -34,7 +34,6 @@ funct HeadHtml(Object Titulo, Object Descricao, Object Estilos, Object Scripts) 
     str S = "<head>\n";
     S = S + "  <meta charset=\"utf-8\">\n";
     S = S + "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n";
-    S = S + "  <meta name=\"fl-page\" content=\"" + Esc(str(Titulo)) + "\">\n";
     S = S + "  <title>" + Esc(Titulo) + "</title>\n";
     if Descricao != "" { S = S + "  <meta name=\"description\" content=\"" + Esc(Descricao) + "\">\n" }
     for each Css in Estilos {

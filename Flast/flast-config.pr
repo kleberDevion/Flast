@@ -21,7 +21,7 @@ funct SemIndent(str L) {
 }
 
 # Le o arquivo e devolve o dict.  Devolve {} se o arquivo nao existe.
-funct Ler(str ProjAbs) {
+funct Ler(ProjAbs) {
     str Arq = ProjAbs + "/project.config.flast";
     if os.exists(Arq) == False { return {} }
     str Txt = os.readFile(Arq);
