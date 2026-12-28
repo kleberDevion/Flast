@@ -17,7 +17,18 @@ from './flast-jsx' import Transpilar
 from './flast-jsx' import ClienteUltimo
 str ProjAbsAtual = "";
 str GeradoAtual = "";
-from './flast-config' import Ler as LerConfig
+from './flast-config' import Ler as LerConfig, Pegar as CfgPegar
+
+# Nomes que o build usa são lidos do `project.config.flast` do app, com
+# defaults.  O motor não fixa o nome do arquivo gerado, nem da pasta do
+# pacote, nem da função exportada.
+funct CfgCarregadores(Proj) {
+    dict C = LerConfig(Proj);
+    str Arq = CfgPegar(C, "build.carregadores", "flast.carregadores.pr");
+    str Funcao = CfgPegar(C, "build.funcao", "Carregar");
+    str Pacote = CfgPegar(C, "build.pacote", "Flast");
+    return {"arquivo": Arq, "funcao": Funcao, "pacote": Pacote}
+}
 
 # ---------------------------------------------------------------------------
 # Classificacao de arquivos especiais
@@ -172,6 +183,10 @@ funct TemFunct(Src, Nome) {
 }
 
 funct GeraCarregadores(Proj, AppDir, Lista, UsarGerado, Contador) {
+    tick = CfgCarregadores(Proj);
+    str NomeArq = tick["arquivo"];
+    str Funcao = tick["funcao"];
+    str Pacote = tick["pacote"];
     list Imports = [];
     list Registros = [];
     int I = 0;
@@ -182,12 +197,12 @@ funct GeraCarregadores(Proj, AppDir, Lista, UsarGerado, Contador) {
         if Kind == "page" or Kind == "layout" or Kind == "loading" or Kind == "error" or Kind == "notfound" {
             str Alias = "R_" + str(I);
             Imports.append("from '" + Rel + "' import Render as " + Alias);
-            str Funcao = "_RegistraPage";
-            if Kind == "layout" { Funcao = "_RegistraLayout" }
-            elif Kind == "loading" { Funcao = "_RegistraLoading" }
-            elif Kind == "error" { Funcao = "_RegistraError" }
-            elif Kind == "notfound" { Funcao = "_RegistraNotfound" }
-            Registros.append("    " + Funcao + "(\"" + Full + "\", " + Alias + ")")
+            str Registra = "_RegistraPage";
+            if Kind == "layout" { Registra = "_RegistraLayout" }
+            elif Kind == "loading" { Registra = "_RegistraLoading" }
+            elif Kind == "error" { Registra = "_RegistraError" }
+            elif Kind == "notfound" { Registra = "_RegistraNotfound" }
+            Registros.append("    " + Registra + "(\"" + Full + "\", " + Alias + ")")
         }
         elif Kind == "middleware" {
             str AliasH = "H_" + str(I);
@@ -221,20 +236,20 @@ funct GeraCarregadores(Proj, AppDir, Lista, UsarGerado, Contador) {
 
     list Out = [];
     Out.append("# GERADO por `jinga Flast/flast-build.pr` — nao edite a mao.");
-    Out.append("from './Flast/flast' import _RegistraPage, _RegistraRoute, _RegistraLayout, _RegistraLoading, _RegistraError, _RegistraNotfound, _RegistraMiddleware, _RegistraRedirect");
+    Out.append("from '" + Pacote + ".flast' import _RegistraPage, _RegistraRoute, _RegistraLayout, _RegistraLoading, _RegistraError, _RegistraNotfound, _RegistraMiddleware, _RegistraRedirect");
     if UsarGerado == True {
-        Out.append("from './Flast/flast' import _DefineAppDir")
+        Out.append("from '" + Pacote + ".flast' import _DefineAppDir")
     }
     for each L in Imports { Out.append(L) }
     Out.append("");
-    Out.append("funct Carregar() {");
+    Out.append("funct " + Funcao + "() {");
     if UsarGerado == True {
         Out.append("    _DefineAppDir(\"" + AppDir + "\")")
     }
     for each R in Registros { Out.append(R) }
     Out.append("}");
     Out.append("");
-    os.writeFile(Proj + "/flast.carregadores.pr", "\n".join(Out));
+    os.writeFile(Proj + "/" + NomeArq, "\n".join(Out));
     return len(Lista)
 }
 
@@ -327,18 +342,22 @@ funct GeraCarregadoresNext(Proj, Lista) {
         }
         I = I + 1
     }
+    tick = CfgCarregadores(Proj);
+    str NomeArq = tick["arquivo"];
+    str Funcao = tick["funcao"];
+    str Pacote = tick["pacote"];
     list Out = [];
-    Out.append("# GERADO por `jinga Flast/flast-build.pr` (Next) — nao edite a mao.");
-    Out.append("from './Flast/flast' import _RegistraPage, _RegistraRoute, _RegistraLayout, _RegistraLoading, _RegistraError, _RegistraNotfound, _RegistraMiddleware, _RegistraRedirect");
-    Out.append("from './Flast/flast' import _DefineAppDir")
+    Out.append("# GERADO por `jinga Flast/flast-build.pr` — nao edite a mao.");
+    Out.append("from '" + Pacote + ".flast' import _RegistraPage, _RegistraRoute, _RegistraLayout, _RegistraLoading, _RegistraError, _RegistraNotfound, _RegistraMiddleware, _RegistraRedirect");
+    Out.append("from '" + Pacote + ".flast' import _DefineAppDir")
     for each L in Imports { Out.append(L) }
     Out.append("");
-    Out.append("funct Carregar() {");
+    Out.append("funct " + Funcao + "() {");
     Out.append("    _DefineAppDir(\"" + Proj + "/.gerado/src/pages\")");
     for each R in Registros { Out.append(R) }
     Out.append("}");
     Out.append("");
-    os.writeFile(Proj + "/flast.carregadores.pr", "\n".join(Out));
+    os.writeFile(Proj + "/" + NomeArq, "\n".join(Out));
     return len(Lista)
 }
 
@@ -364,7 +383,8 @@ funct BuildNext(ProjAbs, SoRotas, SemJsx) {
         list L0 = [];
         ColetarNext(Pages, "", L0);
         int N0 = GeraCarregadoresNext(ProjAbs, L0);
-        post("flast: " + str(N0) + " arquivo(s) registrados (sem jsx) em " + ProjAbs + "/flast.carregadores.pr");
+        tickN0 = CfgCarregadores(ProjAbs);
+        post("flast: " + str(N0) + " arquivo(s) registrados (sem jsx) em " + ProjAbs + "/" + tickN0["arquivo"]);
         return Null
     }
     str Gerado = ProjAbs + "/.gerado";
@@ -383,7 +403,8 @@ funct BuildNext(ProjAbs, SoRotas, SemJsx) {
     list L = [];
     ColetarNext(Gerado + "/src/pages", "", L);
     int N = GeraCarregadoresNext(ProjAbs, L);
-    post("flast: " + str(N) + " arquivo(s) registrados em " + ProjAbs + "/flast.carregadores.pr");
+    tick0 = CfgCarregadores(ProjAbs);
+    post("flast: " + str(N) + " arquivo(s) registrados em " + ProjAbs + "/" + tick0["arquivo"]);
     return Null
 }
 # Transpila a arvore src/ inteira para .gerado/src, preservando a profundidade
@@ -493,13 +514,272 @@ funct _SubstEst(str Lin, list Nomes) {
     return Out
 }
 
-# Corpo do handler (Jinga escrito pelo usuario) -> JS.
-#   setter(expr)            -> state["nome"] = (expr);  (setter -> estado)
-#   navigate("/x", v)       -> location.href = ...
-#   resto linha a linha: passa por _TraduzExprJinga + substituicao de estado
+# Traduz um trecho de codigo do usuario para um bloco de codigo JS valido:
+#   Se(cond, a, b)          -> (cond ? a : b)
+#   `if cond { bloco }`     -> `if (cond) { bloco }`
+#   `elif cond { bloco }`   -> `else if (cond) { bloco }`
+#   `else { bloco }`        -> `else { bloco }`
+#   `return expr`           -> `return expr;`
+#   `True/False/Null`       -> `true/false/null`
+#   `and`/`or`/`not`        -> `&&`/`||`/`!` (fora de strings)
+# O nome do estado (`Nome`) ja foi normalizado: vira `state["Nome"]` (todos os
+# identificadores do estado sao substituidos por _SubstEst, e os setters por
+# _CorpoHandlerJs).  Aqui nao ha lista fixa de nomes do app.
+funct _ChamarSeJs(str E) {
+    str S = E.strip();
+    int P = S.find("Se(");
+    while P >= 0 {
+        # acha o ) que fecha o Se(
+        int N = len(S);
+        int Abre = P + 3;
+        int Dep = 1;
+        int J = Abre;
+        while J < N and Dep > 0 {
+            str C = S[J];
+            if C == "\"" or C == "'" {
+                str Q = C;
+                J = J + 1;
+                while J < N and S[J] != Q {
+                    if S[J] == "\\" { J = J + 2 } else { J = J + 1 }
+                }
+                if J < N { J = J + 1 }
+                continue
+            }
+            if C == "(" { Dep = Dep + 1 }
+            elif C == ")" { Dep = Dep - 1 }
+            J = J + 1
+        }
+        if Dep != 0 { break }
+        str Arg = S[Abre:J - 1];
+        list Partes = _DividirTopo3(Arg, ",");
+        if len(Partes) != 3 { break }
+        str Cond = _ChamarSeJs(Partes[0]);
+        str Sim = _ChamarSeJs(Partes[1]);
+        str Nao = _ChamarSeJs(Partes[2]);
+        S = S[0:P] + "(" + Cond + " ? " + Sim + " : " + Nao + ")" + S[J:];
+        P = S.find("Se(", P + 1)
+    }
+    return S
+}
+
+# Quebra S em argumentos por Sep no nivel 0 (parenteses/colchetes/chaves e
+# strings contam).
+funct _DividirTopo3(str S, str Sep) {
+    list Out = [];
+    str Atual = "";
+    int I = 0;
+    int N = len(S);
+    int Dep = 0;
+    while I < N {
+        str C = S[I];
+        if C == "\"" or C == "'" {
+            str Q = C;
+            int J = I + 1;
+            while J < N and S[J] != Q {
+                if S[J] == "\\" { J = J + 2 } else { J = J + 1 }
+            }
+            if J < N { J = J + 1 }
+            Atual = Atual + S[I:J];
+            I = J;
+            continue
+        }
+        if C == "(" or C == "[" or C == "{" { Dep = Dep + 1 }
+        elif C == ")" or C == "]" or C == "}" { Dep = Dep - 1 }
+        if Dep == 0 and I + len(Sep) <= N and S[I:I + len(Sep)] == Sep {
+            Out.append(Atual.strip());
+            Atual = "";
+            I = I + len(Sep);
+            continue
+        }
+        Atual = Atual + C;
+        I = I + 1
+    }
+    if Atual.strip() != "" { Out.append(Atual.strip()) }
+    return Out
+}
+
+# Traduz uma expressao Jinga de handler -> JS.  Nao mexe em strings.
+funct _ExprJs(str E) {
+    str S = _ChamarSeJs(E);
+    str Out = "";
+    int I = 0;
+    int N = len(S);
+    while I < N {
+        str C = S[I];
+        if C == "\"" or C == "'" {
+            str Q = C;
+            int J = I + 1;
+            while J < N and S[J] != Q {
+                if S[J] == "\\" { J = J + 2 } else { J = J + 1 }
+            }
+            if J < N { J = J + 1 }
+            Out = Out + S[I:J];
+            I = J;
+            continue
+        }
+        if C >= "a" and C <= "z" or C >= "A" and C <= "Z" or C == "_" {
+            int J = I;
+            while J < N and ((S[J] >= "a" and S[J] <= "z") or (S[J] >= "A" and S[J] <= "Z") or (S[J] >= "0" and S[J] <= "9") or S[J] == "_") { J = J + 1 }
+            str Id = S[I:J];
+            if Id == "True" { Id = "true" }
+            elif Id == "False" { Id = "false" }
+            elif Id == "Null" { Id = "null" }
+            elif Id == "and" { Id = "&&" }
+            elif Id == "or" { Id = "||" }
+            elif Id == "not" { Id = "!" }
+            Out = Out + Id;
+            I = J;
+            continue
+        }
+        # operadores de comparacao do Jinga: `==` vira `===` (e `!=` vira `!==`)
+        if C == "=" and I + 1 < N and S[I + 1] == "=" {
+            if I > 0 and S[I - 1] in ["=", "!", "<", ">"] {
+                Out = Out + "=";
+                I = I + 1;
+                continue
+            }
+            Out = Out + "===";
+            I = I + 2;
+            continue
+        }
+        if C == "!" and I + 1 < N and S[I + 1] == "=" and not (I + 2 < N and S[I + 2] == "=") {
+            Out = Out + "!==";
+            I = I + 2;
+            continue
+        }
+        Out = Out + C;
+        I = I + 1
+    }
+    return Out
+}
+
+# Corpo do handler (Jinga escrito pelo usuario) -> linhas de JS.
+#   setter(expr)            -> state["nome"] = (expr);
+#   `if cond { ... }`       -> `if (cond) { ... }`
+#   `elif cond { ... }`     -> `else if (cond) { ... }`
+#   `else { ... }`          -> `else { ... }`
+#   `return expr`           -> `return expr;`
+#   resto: expressao        -> expr;
+# Devolve uma lista de linhas JS (com o ; final; sem o render() automatico).
+funct _BlocoJs(str Corpo, list Est, list Nomes) {
+    list Out = [];
+    list Pilha = [];
+    for each LinBruta in Corpo.split("\n") {
+        str L = LinBruta.strip();
+        if L == "" or L.startswith("#") { continue }
+        # `}` de bloco interno (if/else) volta o nivel
+        if L == "}" {
+            if len(Pilha) > 0 { Pilha.pop() }
+            Out.append("}\n");
+            continue
+        }
+        str Ind = "";
+        for each _N in range(len(Pilha)) { Ind = Ind + "  " }
+        # `if cond {` / `elif cond {` / `else {` (variante com corpo inline)
+        str Cabeca = L;
+        str Resto = "";
+        int Chave = L.find("{");
+        if Chave >= 0 {
+            str Dentro = L[Chave + 1:];
+            int Fecha = Dentro.rfind("}");
+            if Fecha < 0 {
+                # abre bloco: `if cond {`, `elif cond {`, `else {`
+                if L.endswith("{") {
+                    str Cond = L[0:Chave].strip();
+                    str Kw = Cond.split(" ")[0];
+                    str Expr = Cond[len(Kw):].strip();
+                    if Kw == "if" {
+                        Out.append(Ind + "if (" + _SubstEst(_ExprJs(Expr), Nomes) + ") {\n");
+                        Pilha.append("if");
+                    } elif Kw == "elif" {
+                        Out.append(Ind + "else if (" + _SubstEst(_ExprJs(Expr), Nomes) + ") {\n");
+                        Pilha.append("elif");
+                    } elif Kw == "else" {
+                        Out.append(Ind + "else {\n");
+                        Pilha.append("else");
+                    }
+                    continue
+                }
+                # chave sem fechamento na linha mas nao e bloco: segue como linha comum
+                Chave = -1;
+            }
+            # corpo inline: `if cond { stmt }` -> cabeca + stmt (sem chaves)
+            Cabeca = L[0:Chave].strip();
+            Resto = Dentro[0:Fecha].strip();
+            if Chave < 0 { Cabeca = L }
+        }
+        if Cabeca.startswith("if ") and Resto != "" {
+            str Cond = Cabeca[3:].strip();
+            Out.append(Ind + "if (" + _SubstEst(_ExprJs(Cond), Nomes) + ") {\n");
+            for each X in _LinhaJs(Resto, Est, Nomes) {
+                Out.append(Ind + "  " + X + "\n");
+            }
+            Out.append(Ind + "}\n");
+            continue
+        }
+        if Cabeca.startswith("elif ") and Resto != "" {
+            str Cond2 = Cabeca[5:].strip();
+            Out.append(Ind + "else if (" + _SubstEst(_ExprJs(Cond2), Nomes) + ") {\n");
+            for each X in _LinhaJs(Resto, Est, Nomes) {
+                Out.append(Ind + "  " + X + "\n");
+            }
+            Out.append(Ind + "}\n");
+            continue
+        }
+        if Cabeca == "else" and Resto != "" {
+            Out.append(Ind + "else {\n");
+            for each X in _LinhaJs(Resto, Est, Nomes) {
+                Out.append(Ind + "  " + X + "\n");
+            }
+            Out.append(Ind + "}\n");
+            continue
+        }
+        for each X in _LinhaJs(Cabeca, Est, Nomes) {
+            Out.append(Ind + X + "\n");
+        }
+    }
+    return Out
+}
+
+# Converte UMA instrucao (uma linha, sem `{}` de bloco) em zero ou mais linhas JS.
+funct _LinhaJs(str L, list Est, list Nomes) {
+    list Out = [];
+    L = L.strip();
+    # remove `;` final que o usuario tenha colocado (nao duplicar)
+    if L.endswith(";") { L = L[0:len(L) - 1].strip() }
+    if L == "" { return Out }
+    if L.startswith("return ") {
+        str E = L[7:].strip();
+        if E == "" { E = "null" }
+        Out.append("return " + _SubstEst(_ExprJs(E), Nomes) + ";");
+        return Out
+    }
+    str L2 = _CorpoHandlerJs(L, Est, Nomes);
+    str J = _SubstEst(_ExprJs(L2), Nomes);
+    if J.strip() != "" { Out.append(J + ";") }
+    return Out
+}
+
+# Compat: antigo `_CorpoHandlerJs` por corpo inteiro (linha a linha).
+funct _CorpoHandlerJsBasico(str Corpo, list Est, list Nomes) {
+    list Out = [];
+    for each C in Corpo.split("\n") {
+        str L2 = _CorpoHandlerJs(C, Est, Nomes);
+        str J = _SubstEst(_ExprJs(L2), Nomes);
+        if J.strip() != "" { Out.append(J) }
+    }
+    return Out
+}
+
+# Corpo do handler (Jinga escrito pelo usuario) -> linhas de JS.
+#   setter(expr)            -> state["nome"] = (expr);
+#   `if cond { ... }`       -> `if (cond) { ... }`
+#   `return expr`           -> `return expr;`
+#   resto: expressao -> expr;
+# Devolve uma lista de linhas JS (sem o `;` final e sem o render()).
 funct _CorpoHandlerJs(str Corpo, list Est, list Nomes) {
     str J = Corpo;
-    # setters do useState -> state["nome"] =
+    # setters do useState -> state["nome"] = (   (o ) fecha a chamada)
     for each E in Est {
         str Setter = E[1];
         list Partes = Setter.split(".");
@@ -563,6 +843,12 @@ funct EmiteJsCliente(str Rota, Cliente, str StaticDir) {
     Out = Out + "      if (v !== undefined) el.textContent = v;\n";
     Out = Out + "    });\n";
     Out = Out + "  }\n";
+    Out = Out + "  var setters = {};\n";
+    for each E in Est {
+        list Partes = E[1].split(".");
+        str Final = Partes[len(Partes) - 1];
+        Out = Out + "  setters[" + "\"" + Final + "\"" + "] = " + "\"" + E[0] + "\"" + ";\n";
+    }
     Out = Out + "  var handlers = {};\n";
     for each H in Hnd {
         str Nome = H[0];
@@ -573,11 +859,14 @@ funct EmiteJsCliente(str Rota, Cliente, str StaticDir) {
             for each X in Params.split(",") { P.append(X.strip()) }
         }
         Out = Out + "  handlers[" + "\"" + Nome + "\"" + "] = function (" + ", ".join(P) + ") {\n";
-        for each C in Corpo.split("\n") {
-            str Lin = _CorpoHandlerJs(C, Est, ListaEstados);
-            if Lin.strip() != "" { Out = Out + "    " + _SubstEst(Lin, ListaEstados) + ";\n" }
+        list LinhasJs = _BlocoJs(Corpo, Est, ListaEstados);
+        bool TemReturn = False;
+        for each Lin in LinhasJs {
+            if Lin.strip().startswith("return ") { TemReturn = True }
+            if Lin.strip().find("return ") >= 0 { TemReturn = True }
+            if Lin.strip() != "" { Out = Out + "    " + Lin + "\n" }
         }
-        Out = Out + "    render();\n";
+        if TemReturn == False { Out = Out + "    render();\n" }
         Out = Out + "  };\n";
     }
     # data-fl-on="evento|expressao|params": o evento e o nome DOM (click,
@@ -591,6 +880,11 @@ funct EmiteJsCliente(str Rota, Cliente, str StaticDir) {
     Out = Out + "      if (ev === 'submit') e.preventDefault();\n";
     Out = Out + "      var fn = acao.split('(')[0].trim();\n";
     Out = Out + "      var par = acao.match(/^(.*)\\((.*)\\)$/);\n";
+    Out = Out + "      if (setters[fn] && par) {\n";
+    Out = Out + "        state[setters[fn]] = evalExpr(par[2], e);\n";
+    Out = Out + "        render();\n";
+    Out = Out + "        return;\n";
+    Out = Out + "      }\n";
     Out = Out + "      if (handlers[fn]) {\n";
     Out = Out + "        handlers[fn].apply(null, [e].concat(args.map(function (n) { return evalExpr(n, e); })));\n";
     Out = Out + "        return;\n";
@@ -722,20 +1016,16 @@ funct Principal() {
         os.mkdir(Gerado, True);
         list C = [0];
         CopiaTranspilando(AppDir, Gerado + "/app", "", C);
-        # copia o framework para o gerado (imports relativos do app)
-        str Origem = PastaDoFlast() + "/Flast";
-        if os.isdir(ProjAbs + "/Flast") == True { Origem = ProjAbs + "/Flast" }
-        CopiarArvore(Origem, Gerado + "/Flast");
-        # o projeto importa `./Flast/...` (flast.pr, flast.carregadores.pr): o
-        # framework tem que estar na raiz dele também, não só no gerado
-        if Origem != ProjAbs + "/Flast" { CopiarArvore(Origem, ProjAbs + "/Flast") }
+        # Nao se copia o framework para o projeto nem para o gerado: a app
+        # importa o pacote instalado (`from Flast.flast import ...`).
         AppUsado = Gerado + "/app"
     }
 
     list Lista = [];
     Coletar(AppUsado, Lista);
     int N = GeraCarregadores(ProjAbs, AppUsado, Lista, UsarGerado, [0]);
-    post("flast: " + str(N) + " arquivo(s) registrados em " + ProjAbs + "/flast.carregadores.pr");
+    tick0 = CfgCarregadores(ProjAbs);
+    post("flast: " + str(N) + " arquivo(s) registrados em " + ProjAbs + "/" + tick0["arquivo"]);
     return Null
 }
 
