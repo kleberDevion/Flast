@@ -1,10 +1,3 @@
-# Flast — Tags (uma funct por tag HTML, o "JSX" em sintaxe Jinga)
-#
-#   Div({"class": "x"}, H1("Ola"), P("texto"))
-#
-# Cada tag aceita opcionalmente um dict de props como PRIMEIRO argumento;
-# o resto sao filhos (qualquer tipo: str, numero, lista, Null, outra tag).
-# Ver framework/jsx.pr (`Filhos` achata tudo).
 from './jsx' import Tag as _Fl_Tag
 
 funct Div(Props, Filho=Null) { return _Fl_Tag("div", Props, Filho) }
