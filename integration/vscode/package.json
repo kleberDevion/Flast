@@ -33,6 +33,20 @@
      "light": "./images/fhx.png",
      "dark": "./images/fhx.png"
     }
+   },
+   {
+    "id": "flast-config",
+    "aliases": [
+     "FLAST"
+    ],
+    "filenames": [
+     "project.config.flast"
+    ],
+    "configuration": "./language-configuration.json",
+    "icon": {
+     "light": "./images/flast.png",
+     "dark": "./images/flast.png"
+    }
    }
   ],
   "grammars": [
