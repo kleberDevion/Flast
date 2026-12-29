@@ -1,400 +1,396 @@
 # Flast
 
-**Flast** is a Next.js App Router-style web framework for the [Jinga](https://github.com/kleberDevion/poolscript) language: file-system routing (`app/`), server-side rendering, route handlers, middleware, redirects, CSS, and JSX in `.fhx` files.
+Framework web para a linguagem [Jinga](https://github.com/kleberDevion/poolscript): renderização no servidor, roteamento pelo caminho dos arquivos, layouts e boundaries, handlers HTTP, middleware, redirects, CSS, JSX em `.fhx`, CLI e LSP.
 
-Everything in this repository is written in Jinga — the runtime, the build tool, the JSX transpiler, and the `.fhx` language server.
+O princípio central do Flast é **não depender de nomes reservados**. O nome do arquivo, da pasta, da função de entrada e de qualquer auxiliar é livre. O papel de cada arquivo (página, layout, loading, erro, 404, middleware, handler HTTP ou redirect) é descoberto pelo **conteúdo do código**, não pelo nome.
 
-## Repository layout
+Tudo neste repositório é escrito em Jinga: runtime, analisador de conteúdo, build, transpilador JSX e LSP.
 
-| Path | Description |
+## Como os papéis são descobertos
+
+O analisador em `Flast/flast-analise.pr` lê as funções de topo de cada `.pr`/`.fhx` e pontua qual delas é a entrada do arquivo por assinatura, retorno de markup, uso do contexto e chamadas internas. Auxiliares no mesmo arquivo podem ser públicos; não é obrigatório marcá-los como privados.
+
+O papel do arquivo é classificado por sinais do próprio código:
+
+| Papel | Como é reconhecido |
 |---|---|
-| `Flast/` | Framework runtime written in Jinga |
-| `Flast/flast.pr` | Core: app creation, request dispatch, page rendering, jinker fallback handlers |
-| `Flast/router.pr` | Scans `app/`, orders routes by specificity, matches params and catch-all segments |
-| `Flast/ctx.pr` | Request context (`Ctx`) and navigation/response helpers |
-| `Flast/middleware.pr` | Middleware execution |
-| `Flast/html.pr` | `Esc`/`H`, `Documento` (document shell), `HeadHtml` |
-| `Flast/component.pr` | Component helpers: `Props`, `Filhos`, `Classe`, `Se`, `Atributos`, `Criar`, `Compor`, `Repeat` |
-| `Flast/jsx.pr` | JSX runtime targets: `_JsxTag`, `_JsxComp`, `_JsxFrag`, `_JsxSpread`, plus `Tag`, `ParaCada`, `Se` |
-| `Flast/tags.pr` | One Jinga function per HTML tag (`Div`, `H1`, `P`, `A`, `Ul`, `Li`, ...) |
-| `Flast/css.pr` | CSS helpers: `Estilo`, `StyleAttr`, `Regra`, `Sheet`, `StyleTag`, `Spec` |
-| `Flast/priority.pr` | Component/tag priority table and CSS specificity/cascade helpers |
-| `Flast/flast-build.pr` | Build: generates `flast.carregadores.pr` and transpiles `.fhx` files into `.gerado/` |
-| `Flast/flast-jsx.pr` | JSX transpiler: `.fhx` → Jinga (`_JsxTag`, `_JsxComp`, `_JsxFrag`, `_JsxSpread`) |
-| `Flast/flast-lsp.pr` | Language Server (JSON-RPC over stdio) for `.fhx` files |
-| `integration/vscode/` | VS Code extension: `.fhx` syntax highlighting (derived from the Jinga grammar) |
-| `examples/basic/` | Runnable example application covering every feature |
+| página | função de entrada com markup/HTML, sem sinais de boundary, layout ou loading |
+| layout | função de entrada com markup que usa `Ctx["children"]` |
+| loading | markup de carregamento (texto como "Carregando", "loading", "aguarde" ou "spinner") sem título de página |
+| erro | boundary com markup de erro (dois parâmetros `(Ctx, Err)` ou texto de erro 500/erro interno) |
+| 404 | boundary com markup de 404/não encontrado (um ou dois parâmetros) |
+| middleware | função sem markup que usa o `Ctx` e controla a requisição (`Ctx["redirect"]`, `Ctx["resposta"]`, `Ctx["error"]`, helpers como `Redirecionar`, `Respondido`, `JsonCtx`, `NaoEncontrado`, `ErroHttp`, ou retorno de controle `Null`/`True`/`False`) |
+| handler HTTP | arquivo com funções de verbo HTTP (`Get`, `Post`, `Put`, `Patch`, `Delete`) |
+| redirect | arquivo sem funções de rota com uma variável de topo contendo um caminho `"/..."` |
+| ignorado | wrapper vazio (por exemplo, só devolve `Ctx["children"]` sem markup) ou arquivo sem papel |
 
-## Requirements
+O mesmo classificador é usado pelo build, pelo roteador em runtime e pelo LSP. Também não há nomes fixos para:
 
-- The `jinga` binary on `PATH` (built/installed from the [poolscript](https://github.com/kleberDevion/poolscript) repository).
-- No Python or Node.js is required to build or run Flast applications.
+- a pasta que contém a árvore de rotas: o build pontua as árvores do projeto pelo conteúdo e escolhe a que concentra páginas/handlers que usam o contexto;
+- o arquivo de entrada da aplicação: a CLI procura por `.pr` que chamam `Run()`/`Serve()`;
+- a variável de prefixo do middleware ou a variável de destino do redirect: qualquer variável de topo com um literal de caminho é lida;
+- o nome da função de entrada ou de componentes/auxiliares.
 
-## Quick start
+## Estrutura do repositório
+
+| Caminho | Descrição |
+|---|---|
+| `Flast/flast-analise.pr` | Análise de conteúdo: funções de topo, escolha da entrada, classificação de papéis, variável de caminho |
+| `Flast/flast-build.pr` | Build: descobre a raiz de rotas, transpila `.fhx`/`.pr` para `.gerado/`, gera carregadores e JS do cliente |
+| `Flast/flast-jsx.pr` | Transpilador JSX `.fhx` → Jinga e extração de estado/handlers do cliente |
+| `Flast/flast.pr` | Runtime: registro de rotas, dispatch, páginas, layouts, boundaries, HTTP, redirects, static |
+| `Flast/router.pr` | Varredura da árvore de rotas, ordenação por especificidade, matching, herança de layouts/middleware/boundaries |
+| `Flast/ctx.pr` | Contexto da requisição (`Ctx`) e helpers de navegação/resposta |
+| `Flast/middleware.pr` | Execução de middleware e interpretação do resultado |
+| `Flast/html.pr` | Escape, helpers HTML e `Documento` |
+| `Flast/component.pr` | Helpers de componentes (`Props`, `Filhos`, `Classe`, `Se`, `Atributos`, `Criar`, `Compor`, `Repeat`) |
+| `Flast/jsx.pr` | Runtime JSX: tags, fragmentos, componentes, listas, condicionais |
+| `Flast/tags.pr` | Uma função Jinga por tag HTML |
+| `Flast/css.pr` | Helpers de CSS inline, regras, folhas e especificidade |
+| `Flast/priority.pr` | Prioridade de componentes/tags e ordenação CSS |
+| `Flast/flast-config.pr` | Leitura de `project.config.flast` |
+| `Flast/flast-lsp.pr` | Language Server em Jinga (JSON-RPC sobre stdio) |
+| `Flast/__init__.pr` | Reexporta a API pública do pacote `Flast` |
+| `bin/flast.pr` | CLI `flast` |
+| `integration/vscode/` | Extensão VS Code: realce `.fhx` e LSP Node embutido |
+
+## Requisitos e instalação
+
+- binário `jinga` no `PATH`;
+- o pacote `Flast` instalado como biblioteca Jinga:
 
 ```bash
-# 1. Build: transpile .fhx files and generate flast.carregadores.pr
-jinga Flast/flast-build.pr examples/basic
-
-# 2. Run the example app
-cd examples/basic
-FLAST_PORT=3000 jinga main.pr
+jpkg install /caminho/para/Flast/Flast -asLib
 ```
 
-The project entry point (`main.pr`):
+Isso instala o pacote em `~/.jinga/libs/Flast`, permitindo `import Flast` e `from Flast.tags import ...` em qualquer projeto. O framework não é copiado para dentro da aplicação.
+
+## Configuração do projeto
+
+O arquivo opcional `project.config.flast` usa blocos com indentação:
+
+```yaml
+name: meu-app
+static: assets
+public: publico
+build:
+  carregadores: carregador.pr
+  funcao: Inicializa
+  pacote: Flast
+```
+
+| Chave | Padrão | Efeito |
+|---|---|---|
+| `static` | `static` | Pasta de assets servida em `/static/...`; também recebe o JS gerado do cliente em `<static>/__flast/` |
+| `public` | `public` | Pasta copiada para `.gerado/public` no build |
+| `build.carregadores` | `flast.carregadores.pr` | Nome do arquivo de carregador gerado na raiz do projeto |
+| `build.funcao` | `Carregar` | Nome da função exportada pelo carregador gerado |
+| `build.pacote` | `Flast` | Pacote de onde o carregador importa as funções de registro |
+
+Essas chaves configuram apenas a geração do carregador e os caminhos de assets; não há configuração de nomes de rotas, arquivos de página, layouts ou funções.
+
+## Build e CLI
+
+```bash
+flast build <projeto>
+flast build <projeto> --routes
+flast build <projeto> --sem-jsx
+flast run <projeto> [porta]
+flast lsp
+flast version
+```
+
+Também é possível rodar o build diretamente:
+
+```bash
+jinga ~/.jinga/libs/Flast/flast-build.pr <projeto>
+```
+
+O build:
+
+1. pontua as árvores de código do projeto e descobre a raiz de rotas pelo conteúdo;
+2. transpila todos os `.fhx` e `.pr` do projeto para `.gerado/`, preservando a estrutura relativa para que os imports continuem funcionando;
+3. copia a pasta `static` configurada para `.gerado/static` (e `public` para `.gerado/public`);
+4. gera o carregador configurado com os imports das funções de entrada e os registros de cada papel;
+5. em `.fhx` interativos, emite o JS do cliente em `<static>/__flast/` e injeta `Ctx["script"]` na página.
+
+`.gerado/` é saída gerada: nunca edite esses arquivos à mão.
+
+Um arquivo de entrada pode ter qualquer nome; o que importa é chamar a API do Flast:
 
 ```jinga
-import flast
-from './flast.carregadores' import Carregar
+import Flast
+from './carregador' import Inicializa
 
 if __name__ == "main" {
-    flast.Create("basic");
-    Carregar();
-    flast.Run()
+    Flast.Create("meu-app");
+    Inicializa();
+    Flast.Run()
 }
 ```
 
-Configuration is read from environment variables:
+Variáveis de ambiente do runtime:
 
-| Variable | Default | Description |
+| Variável | Padrão | Descrição |
 |---|---|---|
-| `FLAST_PORT` | `3000` | Port the server listens on |
-| `FLAST_HOST` | `127.0.0.1` | Address the server binds to |
-| `FLAST_DEBUG` | `""` | Set to `1` or `true` to enable jinker debug output |
-| `FLAST_APP_DIR` | `<project>/app` | Override the `app/` directory |
+| `FLAST_PORT` | `3000` | Porta HTTP |
+| `FLAST_HOST` | `127.0.0.1` | Endereço de bind |
+| `FLAST_DEBUG` | `""` | `1`/`true` liga o debug do jinker |
+| `FLAST_APP_DIR` | pasta gerada pelo build | Sobrescreve a pasta de rotas |
+| `FLAST_HOME` | `~/.jinga/libs/Flast` | Localização do pacote usado pela CLI |
 
-## File-system routing
+## Rotas e URLs
 
-Every file under `app/` maps to a route, following the Next.js App Router conventions:
+Cada arquivo-fonte dentro da árvore de rotas vira uma rota pelo caminho relativo:
 
-| File or directory | Route or behavior |
-|---|---|
-| `app/page.pr` or `app/page.fhx` | `GET /` — page |
-| `app/users/page.pr` | `GET /users` — page |
-| `app/users/[Id]/page.pr` | `GET /users/<Id>` — dynamic segment; `Ctx["params"]["Id"]` |
-| `app/docs/[...Slug]/page.pr` | `GET /docs/<Slug>` — catch-all; `Ctx["params"]["Slug"]` contains the remaining path |
-| `app/api/hello/route.pr` | HTTP route handler (`Get`, `Post`, `Put`, `Patch`, `Delete`) |
-| `app/(marketing)/sobre/page.pr` | `GET /sobre` — route group (the group name is not part of the URL) |
-| `app/_private/...` | Ignored — private folder |
-| `app/old/route.301.pr` | Permanent redirect from `/old` to the value of `Destino` |
-| `app/users/layout.pr` | Layout wrapping the segment and its children (`Ctx["children"]`) |
-| `app/users/loading.pr` | Loading fallback, exposed as `Ctx["loading"]` |
-| `app/users/error.pr` | Error UI for the segment (status 500) |
-| `app/users/not-found.pr` | 404 UI for the segment |
-| `app/admin/middleware.pr` | Middleware that runs before the segment's pages and route handlers |
+- o nome do arquivo (sem a extensão) é o último segmento da URL;
+- segmentos dinâmicos usam `[Nome]`, expostos em `Ctx["params"]["Nome"]`;
+- catch-all usa `[...Nome]`, exposto em `Ctx["params"]["Nome"]` com o restante do caminho;
+- a ordem de precedência é: mais segmentos primeiro; segmentos estáticos antes de dinâmicos; catch-all por último.
 
-`loading.pr`, `error.pr`, and `not-found.pr` are inherited from parent segments when a segment does not define its own.
+Quando o arquivo da raiz tem nome arbitrário, o roteador o mapeia para `/` se ele for o único arquivo de página de primeiro nível não referenciado por links internos do projeto e existir link para `/`. Projetos com uma única página também a mapeiam para `/`.
 
-Route specificity: more segments first; static segments before dynamic segments; catch-all routes last.
+Layouts, loading, erro, 404 e middleware são herdados do segmento pai mais próximo que define cada um.
 
-## Pages
+## Páginas e `Ctx`
 
-A page exports `Render(Ctx)`. It returns an HTML string.
+Uma página recebe `Ctx` e devolve HTML (string ou JSX). Exemplo com nomes arbitrários de arquivo e função:
 
 ```jinga
-# app/users/[Id]/page.pr
-from '../../Flast/html' import H
+# zonas/contato.pr
+from 'Flast.html' import H
 
-funct Render(dict Ctx) {
-    str Id = Ctx["params"].get("Id", "");
-    Ctx["title"] = "User " + Id;
-    return "<h1>User " + H(Id) + "</h1>"
+funct Formulario(dict Ctx) {
+    str Id = str(Ctx["params"].get("Id", ""));
+    Ctx["title"] = "Contato " + Id;
+    return "<h1>Contato " + H(Id) + "</h1>"
 }
 ```
 
-### The `Ctx` object
+Chaves de `Ctx`:
 
-`Ctx` is a `dict` shared by pages, layouts, loading/error/not-found views, middleware, and route handlers.
-
-| Key | Type | Description |
+| Chave | Tipo | Descrição |
 |---|---|---|
-| `Ctx["path"]` | `str` | Request path, e.g. `"/users/42"` |
-| `Ctx["method"]` | `str` | HTTP method, e.g. `"GET"` |
-| `Ctx["params"]` | `dict` | Dynamic route parameters |
-| `Ctx["query"]` | `dict` | Query values (see `Q` below) |
-| `Ctx["headers"]` | `dict` | Request headers |
-| `Ctx["cookies"]` | `dict` | Parsed `Cookie` header |
-| `Ctx["body"]` | `dict` / `list` / `str` / `Null` | Parsed JSON body, when present |
-| `Ctx["host"]`, `Ctx["scheme"]`, `Ctx["url"]` | `str` | Request host, scheme, and full URL |
-| `Ctx["status"]` | `int` | Response status (default `200`) |
-| `Ctx["headers_out"]` | `dict` | Response headers to send |
-| `Ctx["set_cookies"]` | `list` | `Set-Cookie` header values to send |
-| `Ctx["title"]`, `Ctx["description"]` | `str` | Document metadata used by `Documento` |
-| `Ctx["style"]`, `Ctx["script"]` | `list` | Stylesheet and script URLs for `<head>` |
-| `Ctx["children"]` | `str` | Inner HTML passed to a layout |
-| `Ctx["loading"]` | `str` | Rendered loading fallback, when present |
-| `Ctx["req"]` | `RequestProxy` | Underlying jinker request object |
+| `Ctx["path"]` | `str` | Caminho da requisição |
+| `Ctx["method"]` | `str` | Método HTTP |
+| `Ctx["params"]` | `dict` | Parâmetros dinâmicos da rota |
+| `Ctx["search"]` / `Ctx["query"]` | `dict` | Reservados; use `Q(Ctx, chave, padrao)` para ler a query string via request |
+| `Ctx["headers"]` | `dict` | Cabeçalhos da requisição |
+| `Ctx["cookies"]` | `dict` | Cookies parseados do header `Cookie` |
+| `Ctx["body"]` | `dict`/`list`/`str`/`Null` | Corpo JSON parseado, quando houver |
+| `Ctx["host"]`, `Ctx["scheme"]`, `Ctx["url"]` | `str` | Host, esquema e URL completa |
+| `Ctx["req"]` | request | Objeto de request do jinker |
+| `Ctx["status"]` | `int` | Status HTTP |
+| `Ctx["headers_out"]` | `dict` | Cabeçalhos extras de resposta |
+| `Ctx["set_cookies"]` | `list` | Valores de `Set-Cookie` |
+| `Ctx["title"]`, `Ctx["description"]` | `str` | Metadados do `Documento` |
+| `Ctx["style"]`, `Ctx["script"]` | `list` | URLs de CSS/JS do `<head>` |
+| `Ctx["children"]` | `str` | HTML interno entregue a um layout |
+| `Ctx["loading"]` | `str` | HTML do boundary de loading da rota |
+| `Ctx["redirect"]`, `Ctx["not_found"]`, `Ctx["error"]`, `Ctx["resposta"]` | interno | Estado de parada controlado pelos helpers |
 
-Navigation and response helpers (import from `Flast/ctx`):
+Helpers de `Flast.ctx`:
 
-| Function | Description |
+| Função | Efeito |
 |---|---|
-| `Redirecionar(Ctx, Destino, Status)` | Redirect the response |
-| `NaoEncontrado(Ctx)` | Render the segment's 404 view with status 404 |
-| `ErroHttp(Ctx, Status, Mensagem)` | Render the segment's error view with the given status |
-| `Respondido(Ctx, Status, Corpo)` | Short-circuit with a raw response (route handlers) |
-| `JsonCtx(Ctx, Dados, Status)` | Short-circuit with a JSON response (route handlers) |
-| `Q(Ctx, Chave, Padrao)` | Read a query string parameter by name |
-| `Param(Ctx, Chave, Padrao)` | Read a dynamic route parameter by name |
+| `Redirecionar(Ctx, Alvo, Status)` | Marca redirect com status (normalmente 307) |
+| `NaoEncontrado(Ctx)` | Marca 404 e dispara o boundary de 404 |
+| `ErroHttp(Ctx, Status, Mensagem)` | Marca erro e dispara o boundary de erro |
+| `Respondido(Ctx, Status, Corpo)` | Marca resposta pronta (rotas) |
+| `JsonCtx(Ctx, Dados, Status)` | Marca resposta JSON pronta |
+| `Q(Ctx, Chave, Padrao)` | Lê parâmetro da query string |
+| `Param(Ctx, Chave, Padrao)` | Lê parâmetro dinâmico |
+| `EhRedirect`, `EhNaoEncontrado`, `EhResposta`, `EhErro` | Testam o estado de controle |
 
-## Layouts, loading, error, not-found
+## Layouts, loading, erro e 404
+
+Layout é qualquer arquivo cuja função de entrada devolva markup e use `Ctx["children"]`:
 
 ```jinga
-# app/layout.pr
-funct Render(dict Ctx) {
-    Ctx["title"] = "Flast — " + Ctx.get("title", "App");
-    return f"""<header><nav><a href="/">Home</a></nav></header>
-<main>{Ctx["children"]}</main>
-<footer>Flast</footer>"""
+# zonas/moldura.pr
+funct Moldura(dict Ctx) {
+    return "<header><a href=\"/\">Início</a></header><main>" + Ctx["children"] + "</main>"
+}
+```
+
+Loading é um arquivo com markup de carregamento:
+
+```jinga
+# zonas/espera.pr
+funct Aguarde(dict Ctx) {
+    return "<p>Carregando...</p>"
+}
+```
+
+Ele é renderizado antes da página e disponibilizado em `Ctx["loading"]`.
+
+Boundaries de erro e 404 podem receber um ou dois parâmetros. Com dois, o segundo recebe `Err` com `status`, `mensagem` e `error`:
+
+```jinga
+# zonas/falhou.pr
+funct Falha(dict Ctx, dict Err) {
+    return "<h1>Erro " + str(Err.get("status", 500)) + "</h1>"
 }
 ```
 
 ```jinga
-# app/error.pr
-funct Render(dict Ctx, dict Err) {
-    return "<h1>Error " + str(Err["status"]) + "</h1><p>" + H(Err["mensagem"]) + "</p>"
+# zonas/sumiu.pr
+funct NaoAchei(dict Ctx) {
+    return "<h1>404 — Página não encontrada</h1>"
 }
 ```
 
-If a page raises an exception, the framework renders the segment's `error.pr` (inherited from the nearest ancestor that defines one) with status 500.
+Uma exceção na página ou `ErroHttp` aciona o boundary de erro mais próximo; uma URL sem rota aciona o boundary de 404 do segmento mais profundo que casa com o caminho (ou o global).
 
-## Route handlers
+## Handlers HTTP
 
-A `route.pr` exports one or more of `Get`, `Post`, `Put`, `Patch`, `Delete`. Each receives `Ctx`.
-
-Return conventions:
-
-| Return value | Response |
-|---|---|
-| `dict` or `list` | JSON, status 200 |
-| `(body, status)` tuple | JSON with the given status |
-| `Null` | Empty body, status 204 |
-| `Ctx` helper used (`Respondido`, `JsonCtx`, `Redirecionar`, `ErroHttp`) | Respects the helper |
-| Unsupported method | JSON 405 with an `Allow` header |
+Arquivos com funções `Get`, `Post`, `Put`, `Patch` e/ou `Delete` são handlers de rota. O nome do arquivo e das funções auxiliares é livre; os nomes dos verbos HTTP são o contrato da API.
 
 ```jinga
-# app/api/items/[Id]/route.pr
-from '../../../../Flast/ctx' import Q
+# api/somar.pr
+from 'Flast.ctx import Q
 
 funct Get(Ctx) {
-    str Id = Ctx["params"].get("Id", "?");
-    return {"item": Id, "q": Q(Ctx, "q", "")}
+    return {"resultado": Q(Ctx, "a", "0") + "+" + Q(Ctx, "b", "0")}
 }
 
-funct Delete(Ctx) {
-    return {"deleted": Ctx["params"].get("Id", "?")}
+funct Post(Ctx) {
+    return {"recebido": Ctx["body"]}
 }
 ```
+
+| Retorno | Resposta |
+|---|---|
+| `dict` ou `list` | JSON, status 200 |
+| tupla `(corpo, status)` | JSON com o status dado |
+| `Null` | Corpo vazio, status 204 |
+| `str` | Texto, status 200 |
+| `Redirecionar`/`Respondido`/`JsonCtx`/`ErroHttp` | Respeita o helper |
+| método não definido | JSON 405 com header `Allow` |
 
 ## Middleware
 
-A `middleware.pr` declares `Filtro` (a path prefix the middleware applies to; `""` or `"/"` applies to the whole segment) and `Handle(Ctx)`. `Handle` returns `Null` (or `True`) to continue, or a raw response by mutating `Ctx` or returning a dict:
+Qualquer arquivo classificado como middleware intercepta as requisições do segmento antes de páginas e handlers HTTP. O nome do arquivo, da função e da variável de prefixo é livre. Se houver uma variável de topo com um literal de caminho `"/..."`, ela limita o middleware a paths iguais ou descendentes desse prefixo.
 
 ```jinga
-# app/admin/middleware.pr
-Filtro = "/admin";
+# zona-privada/portaria.pr
+Caminho = "/zona-privada"
 
-funct Handle(Ctx) {
+funct Barreira(dict Ctx) {
     if Ctx["cookies"].has("session") == False {
-        return {"redirect": "/login", "status": 307}
+        Redirecionar(Ctx, "/", 307)
     }
     return Null
 }
 ```
 
-Supported dict shapes returned from `Handle`:
+O middleware pode agir pelo `Ctx` (helpers de `ctx.pr`) ou devolver um `dict`:
 
-| Return | Effect |
+| Retorno | Efeito |
 |---|---|
-| `{"redirect": "/path", "status": 307}` | Redirect (default status 307) |
-| `{"status": 403, "body": "..."}` | Raw response (default status 200) |
-| `{"error": "...", "status": 500}` | Error response |
+| `{"redirect": "/alvo", "status": 307}` | Redireciona (status padrão 307) |
+| `{"status": 403, "body": "..."}` | Resposta crua |
+| `{"error": "...", "status": 500}` | Erro HTTP |
+| `Null` / `True` | Continua a requisição |
+| `False` | Interrompe |
 
-## Redirects
+## Redirects declarativos
 
-`app/old/route.301.pr`:
+Um arquivo sem funções de rota com uma variável de topo contendo um caminho é um redirect:
 
 ```jinga
-str Destino = "/sobre"
+# atalho.pr
+DestinoQualquer = "/zonas/contato"
 ```
 
-Supported suffixes: `301` (`permanent`), `302` (`temporary`), `307`, `308`.
+A rota responde `307` com `Location` igual ao valor da variável. O nome da variável e do arquivo é livre.
 
-## JSX in `.fhx` files
+## Static e CSS
 
-`.fhx` files use the same Jinga syntax plus JSX elements. The build step transpiles each `.fhx` into `.gerado/app/**/*.pr`:
+Arquivos na pasta configurada em `static` são servidos em `/static/<caminho>` (a URL `/static/` é o namespace do framework). O `MimeDe` cobre CSS, JS, JSON, HTML, SVG, imagens comuns, `.ico` e texto.
 
-| JSX | Generated Jinga |
+Todo `.css` de primeiro nível da pasta `static` é injetado automaticamente no `<head>` quando a página não define `Ctx["style"]`. O `<head>` também inclui `Ctx["script"]`.
+
+Helpers de `Flast.css`:
+
+- `Estilo(dict)` → declarações CSS inline;
+- `StyleAttr(dict)` → atributo `style="..."` escapado;
+- `Regra(seletor, corpo)`, `Sheet(lista)`, `StyleTag(css)`;
+- `Spec(seletor)` → especificidade (`id*100 + classe*10 + tag`).
+
+Helpers de `Flast.priority`: `DaTag`, `Resolver`, `CssSpec`, `CssAntesDe`, `CssOrdenar`, `CssTexto`.
+
+## JSX em `.fhx`
+
+`.fhx` é Jinga com elementos JSX. O transpilador `Flast/flast-jsx.pr` gera Jinga/`_Jsx*` e o build preserva a estrutura em `.gerado/`:
+
+| JSX | Saída |
 |---|---|
-| `<Div class="x">{nome}</Div>` | `_JsxTag("div", {"class": "x"}, [nome])` |
-| `<Titulo texto="Olá" />` | `_JsxComp(Titulo, {"texto": "Olá"}, [])` |
+| `<Div class="x">{Nome}</Div>` | `_JsxTag("div", {"class": "x"}, [Nome])` |
+| `<Titulo texto="Ola" />` | `_JsxComp(Titulo, {"texto": "Ola"}, [])` |
 | `<>a{b}</>` | `_JsxFrag(["a", b])` |
-| `<Div {...props} />` | `_JsxSpread({}, props)` |
+| `<Div {...props} />` | `_JsxSpread(props)` |
+| `{Lista.map(X => ...)}` | `ParaCada(Lista, funct(X) { ... })` |
+| `{Lista.filter(...)}` | `ListaFiltro(...)` |
+| `cond ? A : B` | `Cond(cond, A)` / `Se(...)` |
 
-Tag names that are lowercase or match a known HTML tag (`Div`, `H1`, `P`, ...) generate `_JsxTag`. Other capitalized names generate `_JsxComp`. Text children and `{expression}` children are passed in a list; `{expression}` contents are transpiled recursively.
+O preview do transpilador:
 
-A `.fhx` page:
+```bash
+jinga ~/.jinga/libs/Flast/flast-jsx.pr arquivo.fhx -o saida.pr
+```
+
+Componentes são funções Jinga que recebem props (dict) e devolvem HTML; o nome é livre e pode ser usado direto (`Titulo({"texto": "Olá"})`) ou como tag JSX (`<Titulo texto="Olá" />`). Componentes importados são reconhecidos pela importação do próprio arquivo, mesmo quando o nome coincide com uma tag HTML.
+
+Exemplo de página `.fhx` com nomes livres:
 
 ```fhx
-from '../../Flast/html' import H
-from '../../Flast/jsx' import _JsxTag, _JsxComp, _JsxFrag, _JsxSpread, ParaCada
-from '../../Flast/tags' import Div, H1, P, Ul, Li
-from '../components' import Titulo, Cartao
+from 'Flast.html' import H
+from 'Flast.tags' import Div, H1, Ul, Li
+from '../pecas/Cartao.fhx' import Cartao
 
-funct Render(dict Ctx) {
-    Ctx["title"] = "JSX";
-    Itens = ["um", "dois", "tres"];
+funct MinhaTela(dict Ctx) {
+    Ctx["title"] = "Minha tela";
+    Itens = ["um", "dois"];
     return <Div class="pagina">
-        <Titulo texto={"JSX em Jinga"} />
+        <H1>{Ctx["params"].get("Nome", "Olá")}</H1>
+        <Cartao destaque={True} />
         <Ul>
-            {ParaCada(Itens, funct(I) { return <Li class="item">{I}</Li> })}
+            {Itens.map(I => <Li>{I}</Li>)}
         </Ul>
-        <Cartao destaque={True}><span>content</span></Cartao>
-        <>fragmento {Ctx["path"]}</>
     </Div>
 }
 ```
 
-The transpiler ignores `#` comments and string literals (including triple-quoted strings), so `<` inside those is not treated as JSX.
+Interatividade no cliente: arquivos com a diretiva `'use client'` podem declarar estado com qualquer hook no formato `const [valor, setValor] = useState(inicial)` (ou outro `use*`) e handlers de topo que referenciam esse estado. O transpilador converte leituras/escritas de estado, atributos ligados (`data-fl-*`), texto (`data-fl-text`), exibição (`data-fl-show`) e eventos (`data-fl-on`). O build emite o JS em `<static>/__flast/` e injeta o `<script>` via `Ctx["script"]`. Nomes de estado, setters, handlers, campos e eventos são livres.
 
-Run the transpiler directly:
+## Componentes e HTML
+
+Helpers de `Flast.component` / `Flast`:
+
+| Função | Descrição |
+|---|---|
+| `Props(Padrao, Dados)` | Junta props com padrões |
+| `Filhos(Props)` | Devolve `Props["children"]` como string |
+| `Classe(Base, Ativo)` | Classe condicional |
+| `Se(Ativo, Html)` | Devolve `Html` se `Ativo` for verdadeiro |
+| `Atributos(Dict)` | Serializa atributos HTML escapados |
+| `Criar(Tag, Attrs, Filhos)` | Monta um elemento |
+| `Compor(Lista)` | Monta lista de `{"comp", "props"}` ou strings |
+| `Repeat(Itens, Funcao)` | Mapeia itens por uma função |
+
+Helpers de `Flast.html`: `Esc`/`H`, `Doctype`, `HeadHtml`, `Documento`, `Lista`, `Nav`.
+
+`Documento(Ctx, Corpo)` monta `<!DOCTYPE html>`, `<html>`, `<head>` (título, descrição, CSS e scripts do `Ctx`) e `<body>`.
+
+## LSP
 
 ```bash
-jinga Flast/flast-jsx.pr app/page.fhx -o page.pr
+flast lsp
+# ou
+jinga ~/.jinga/libs/Flast/flast-lsp.pr
 ```
 
-## Components
+O LSP fala JSON-RPC sobre stdio e implementa `initialize` (incluindo `rootUri`, `rootPath` e `workspaceFolders`), `shutdown`, `exit`, `textDocument/didOpen`, `didChange`, `didClose`, `completion`, `hover`, `documentSymbol`, `definition` e diagnósticos de JSX. A descoberta de funções do projeto lê as declarações em todos os `.pr`/`.fhx`, sem nomes de pasta ou de função reservados.
 
-A component is a Jinga function that receives a `dict` of props and returns HTML:
-
-```jinga
-funct Titulo(dict Props) {
-    return "<h1>" + H(str(Props.get("texto", ""))) + "</h1>"
-}
-
-funct Cartao(dict Props) {
-    str Cls = Classe("cartao", Props.get("destaque", False));
-    return "<div class=\"" + Cls + "\">" + Filhos(Props) + "</div>"
-}
-```
-
-Use them as functions (`Titulo({"texto": "Olá"})`) or in JSX (`<Titulo texto="Olá" />`).
-
-Helper functions in `Flast/component.pr`:
-
-| Function | Description |
-|---|---|
-| `Props(Padrao, Dados)` | Merge defaults with values |
-| `Filhos(Props)` | Return `Props["children"]` as a string |
-| `Classe(Base, Ativo)` | Conditional class name |
-| `Se(Ativo, Html)` | Return `Html` only when `Ativo` is `True` |
-| `Atributos(Dict)` | Serialize a dict as HTML attributes |
-| `Criar(Tag, Atrs, Filhos)` | Build a `<tag ...>...</tag>` string |
-| `Compor(Lista)` | Render a list of `{"comp", "props"}` items |
-| `Repeat(Itens, Funcao)` | Map items through a render function |
-
-## HTML helpers
-
-```jinga
-from './Flast/html' import H, Esc, Documento
-```
-
-`Esc(Valor)` — escape `&`, `<`, `>`, `"`, `'`. `H` is an alias.
-`Documento(Ctx, Corpo)` — wrap `Corpo` in `<!DOCTYPE html>`, `<html>`, `<head>` (title, description, styles, scripts), and `<body>`.
-
-## CSS
-
-1. **Stylesheets** — any `.css` in `<project>/static/` is served at `/static/<name>.css` and injected into `<head>` automatically when the page does not set `Ctx["style"]`.
-2. **Inline style** — `Estilo({"color": "red"})` returns `color:red;`, `StyleAttr({...})` returns a complete ` style="..."` attribute.
-3. **Rules and sheets** — `Regra(seletor, corpo)`, `Sheet(lista)`, `StyleTag(css)`.
-4. **Specificity** — `Spec(seletor)` computes `id * 100 + class * 10 + tag`.
-
-```jinga
-from '../Flast/css import Estilo, Regra, Sheet, StyleTag
-
-funct Render(Ctx) {
-    return "<div style=\"" + Estilo({"color": "tomato"}) + "\">x</div>"
-        + StyleTag(Sheet([Regra(".item", "margin-right: 4px")]))
-}
-```
-
-## Component and tag priority table
-
-`Flast/priority.pr` defines the precedence used to resolve competing components and HTML tags:
-
-| Name | Value | Examples |
-|---|---|---|
-| `component-override` | 1 | Component from a child segment overrides one inherited from a parent segment |
-| `component-local` | 2 | Component declared in the same file |
-| `component-import` | 3 | Component imported from another module |
-| `tag-structural` | 4 | `html`, `head`, `body`, `meta`, `link`, `script`, `style`, `title` |
-| `tag-layout` | 5 | `header`, `nav`, `main`, `footer` |
-| `tag-semantic` | 6 | `section`, `article`, `h1`–`h6`, `p`, `ul`, `ol`, `li`, `table`, `form`, ... |
-| `tag-inline` | 7 | `span`, `a`, `strong`, `em`, `code`, `small`, `img`, `br` |
-| `tag-generic` | 8 | `div`, ..., default |
-
-| Function | Description |
-|---|---|
-| `DaTag(Tag)` | Priority value of an HTML tag |
-| `Resolver(Lista)` | Pick the winning candidate from `[{"nome", "origem": "override"|"local"|"import", "comp"}]` |
-| `CssSpec(Seletor)` | CSS specificity value |
-| `CssOrdenar(Regras)` | Sort rules from weakest to strongest in cascade order |
-| `CssTexto(Regras)` | Render sorted rules as CSS text |
-
-## Install
-Flast is a package (a folder with `__init__.pr` + its modules). Install it as a
-library with `jpkg`:
-
-```bash
-jpkg install <flast-checkout>/Flast -asLib
-```
-
-That puts the tree in `~/.jinga/libs/Flast/`, so `import Flast` and
-`from Flast.tags import ...` work from any project. No files are copied into
-the project.
-
-## Build tool
-
-`jinga Flast/flast-build.pr <project>` performs:
-
-1. Transpiles the pages/components (`.fhx`, or `.pr` containing JSX) into `.gerado/` (convention: `src/pages/*.fhx` for Next-style, or `app/**/*.fhx`).
-2. Copies `static/` and `public/` (from `project.config.flast`) into `.gerado/`.
-3. Generates `<project>/flast.carregadores.pr` with one import per route and a `Carregar()` function that registers everything with the framework.
-
-The framework is NOT copied: the app imports it from the installed `Flast` package.
-
-| Option | Description |
-|---|---|
-| `--routes` | Print the discovered routes instead of building |
-| `--sem-jsx` | Generate loaders without the `flast.gerado` step |
-
-## Language server for `.fhx`
-
-```bash
-jinga Flast/flast-lsp.pr
-```
-
-Implements JSON-RPC over stdio:
-
-| Method | Support |
-|---|---|
-| `initialize`, `shutdown`, `exit` | Yes |
-| `textDocument/didOpen`, `didChange`, `didClose` | Yes; publishes diagnostics |
-| `textDocument/completion` | HTML tags, project components, common attributes |
-| `textDocument/hover` | Tag and attribute docs; component signature and file |
-| `textDocument/documentSymbol` | Functions in the file |
-| `textDocument/definition` | Jump to the `funct` declaration in the project |
-
-Diagnostics report unclosed JSX tags and mismatched closing tags.
-
-## VS Code extension
-
-`integration/vscode/` contains an extension that:
-
-- associates the `fhx` language with `.fhx` files;
-- provides syntax highlighting using a TextMate grammar derived from the Jinga grammar (keywords, types, strings, f-strings with interpolation, numbers, decorators, comments) plus JSX tag and attribute rules;
-- provides the TextMate grammar used for `.fhx` files.
-
-## Verification status
-
-The features listed in this README were exercised against `examples/basic` with `jinga` (build → serve → HTTP requests to every route, route handler methods, redirect, middleware, static CSS, JSX page, 404, 500). The `.fhx` language server was exercised over stdio for `initialize`, `didOpen`, `completion`, `hover`, `documentSymbol`, and diagnostics.
+A extensão em `integration/vscode/` registra a linguagem `.fhx`, fornece realce de sintaxe e inicia o LSP Node embutido (`server/flast-lsp.js`). O `build.sh` sincroniza os módulos Jinga do servidor (`flast-lsp.pr`, `flast-jsx.pr`, `flast-analise.pr`) e empacota o VSIX. O LSP Node transpila em um espelho temporário preservando a estrutura relativa do projeto e usa AST/checagem do `jinga` para diagnósticos, símbolos, hover, completion e definição.

@@ -1,0 +1,497 @@
+# Flast — Analise de conteudo (descoberta de funcao de entrada e papel)
+#
+# Nada aqui decide pelo nome do arquivo, da pasta ou da funcao.  O build e o
+# router leem o codigo e inferem:
+#
+#   - qual funcao de topo e a entrada do arquivo (recebe o contexto/Props,
+#     devolve JSX/HTML, nao e auxiliar chamada por outra funcao);
+#   - qual o papel do arquivo: page, layout, loading, error, notfound,
+#     middleware, route (handler HTTP), redirect ou ignore (wrapper vazio).
+#
+# As regras usam so a gramatica/semantica do que esta escrito (assinatura,
+# retorno de markup, uso de `children`, assinatura de dois dicts, textos de
+# 404/erro, verbos HTTP, etc.).  Nomes sao livres.
+
+import os
+import regex
+
+R_JSX_TAG = regex.compile(r"<[A-Za-z][A-Za-z0-9_.-]*(?:\s|/?>)");
+R_ASSIGN_PATH = regex.compile(r"(?m)^\s*(?:[A-Za-z_][A-Za-z0-9_]*[ \t]+)*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*[\x22\x27]/[^\x22\x27]*[\x22\x27][ \t]*$");
+
+funct _EhIdentChar(str C) {
+    if C == "" { return False }
+    bool Letra = (C >= "a" and C <= "z") or (C >= "A" and C <= "Z");
+    bool Num = C >= "0" and C <= "9";
+    return Letra or Num or C == "_"
+}
+
+funct _ContemIdent(str S, str Nome) {
+    if Nome == "" { return False }
+    int N = len(S);
+    int L = len(Nome);
+    int I = S.find(Nome);
+    while I >= 0 {
+        bool AntesOk = True;
+        if I > 0 and _EhIdentChar(S[I - 1]) == True { AntesOk = False }
+        bool DepoisOk = True;
+        if I + L < N and _EhIdentChar(S[I + L]) == True { DepoisOk = False }
+        if AntesOk == True and DepoisOk == True { return True }
+        I = S.find(Nome, I + 1)
+    }
+    return False
+}
+
+# Fim de uma string iniciada em I (aspas simples/duplas ou triplas).
+# Aspas simples/duplas sem fechamento na mesma linha contam como caractere
+# comum (texto JSX pode ter apostrofo).
+funct _FimString(str S, int I) {
+    int N = len(S);
+    if I + 2 < N {
+        str Tri = S[I:I + 3];
+        if Tri == "\"\"\"" or Tri == "'''" {
+            int F = S.find(Tri, I + 3);
+            if F < 0 { return N }
+            return F + 3
+        }
+    }
+    str Q = S[I];
+    int J = I + 1;
+    while J < N {
+        str C = S[J];
+        if C == "\n" or C == "\r" { return I + 1 }
+        if C == "\\" { J = J + 2; continue }
+        if C == Q { return J + 1 }
+        J = J + 1
+    }
+    return I + 1
+}
+
+funct _PrefixoDeclOk(str P) {
+    str T = P.replace("\t", " ");
+    if T.strip() == "" { return True }
+    for each W in T.split(" ") {
+        if W == "" { continue }
+        if W == "private" or W == "public" or W == "nonnull" or W == "async" or W == "static" { continue }
+        if W == "int" or W == "str" or W == "bool" or W == "flo" or W == "float" or W == "dict" or W == "list" or W == "Object" or W == "Null" or W == "void" { continue }
+        return False
+    }
+    return True
+}
+
+funct _LeNome(str S, int I) {
+    int N = len(S);
+    int J = I;
+    while J < N and _EhIdentChar(S[J]) == True { J = J + 1 }
+    return S[I:J]
+}
+
+funct _PularComentario(str S, int I) {
+    int F = S.find("\n", I);
+    if F < 0 { return len(S) }
+    return F
+}
+
+# Le `funct Nome(params) { corpo }` a partir da posicao da palavra `funct`.
+funct _LerFunct(str S, int Pos, bool Privada) {
+    int N = len(S);
+    int J = Pos + 5;
+    while J < N and (S[J] == " " or S[J] == "\t") { J = J + 1 }
+    str Nome = _LeNome(S, J);
+    if Nome == "" { return Null }
+    J = J + len(Nome);
+    while J < N and S[J] != "(" {
+        if S[J] == "\n" or S[J] == "{" { return Null }
+        J = J + 1
+    }
+    if J >= N { return Null }
+    int IniP = J + 1;
+    int Dep = 1;
+    J = J + 1;
+    while J < N and Dep > 0 {
+        str C = S[J];
+        if C == "#" { J = _PularComentario(S, J); continue }
+        if C == "\"" or C == "'" { J = _FimString(S, J); continue }
+        if C == "(" { Dep = Dep + 1 }
+        elif C == ")" { Dep = Dep - 1 }
+        J = J + 1
+    }
+    if Dep != 0 { return Null }
+    str Params = S[IniP:J - 1].strip();
+    while J < N and S[J] != "{" {
+        if S[J] == "#" { J = _PularComentario(S, J); continue }
+        if S[J] == "\"" or S[J] == "'" { J = _FimString(S, J); continue }
+        J = J + 1
+    }
+    if J >= N { return Null }
+    int IniC = J + 1;
+    Dep = 1;
+    J = J + 1;
+    int Fecha = N;
+    while J < N and Dep > 0 {
+        str C = S[J];
+        if C == "#" { J = _PularComentario(S, J); continue }
+        if C == "\"" or C == "'" { J = _FimString(S, J); continue }
+        if C == "{" { Dep = Dep + 1 }
+        elif C == "}" {
+            Dep = Dep - 1;
+            if Dep == 0 { Fecha = J }
+        }
+        J = J + 1
+    }
+    if Dep != 0 { return Null }
+    str Corpo = S[IniC:Fecha];
+    return {"nome": Nome, "params": Params, "corpo": Corpo, "pos": Pos, "ini": IniC, "fim": Fecha, "privada": Privada}
+}
+
+# Todas as functs de topo do arquivo (fora de blocos, strings e comentarios).
+funct FuncoesTopo(str S) {
+    list Out = [];
+    int N = len(S);
+    int I = 0;
+    int Prof = 0;
+    while I < N {
+        str C = S[I];
+        if C == "#" { I = _PularComentario(S, I); continue }
+        if C == "\"" or C == "'" { I = _FimString(S, I); continue }
+        if C == "{" { Prof = Prof + 1; I = I + 1; continue }
+        if C == "}" { if Prof > 0 { Prof = Prof - 1 }; I = I + 1; continue }
+        if Prof == 0 and C == "f" and I + 6 <= N and S[I:I + 6] == "funct " {
+            int Lin = S.rfind("\n", 0, I);
+            str Prefixo = S[Lin + 1:I].strip();
+            if _PrefixoDeclOk(Prefixo) == True {
+                bool Privada = False;
+                list PWs = Prefixo.replace("\t", " ").split(" ");
+                for each W in PWs { if W == "private" { Privada = True } }
+                dict F = _LerFunct(S, I, Privada);
+                if F != Null {
+                    F["ordem"] = len(Out);
+                    Out.append(F);
+                    I = F["fim"] + 1;
+                    continue
+                }
+            }
+        }
+        I = I + 1
+    }
+    return Out
+}
+
+funct _DividirTopo(str S, str Sep) {
+    list Out = [];
+    str Atual = "";
+    int I = 0;
+    int N = len(S);
+    int Dep = 0;
+    while I < N {
+        str C = S[I];
+        if C == "\"" or C == "'" {
+            int J = _FimString(S, I);
+            Atual = Atual + S[I:J];
+            I = J;
+            continue
+        }
+        if C == "(" or C == "[" or C == "{" { Dep = Dep + 1 }
+        elif C == ")" or C == "]" or C == "}" { Dep = Dep - 1 }
+        if Dep == 0 and I + len(Sep) <= N and S[I:I + len(Sep)] == Sep {
+            Out.append(Atual.strip());
+            Atual = "";
+            I = I + len(Sep);
+            continue
+        }
+        Atual = Atual + C;
+        I = I + 1
+    }
+    if Atual.strip() != "" or len(Out) > 0 { Out.append(Atual.strip()) }
+    return Out
+}
+
+funct _SemDefault(str P) {
+    int I = 0;
+    int N = len(P);
+    int Dep = 0;
+    while I < N {
+        str C = P[I];
+        if C == "\"" or C == "'" { I = _FimString(P, I); continue }
+        if C == "(" or C == "[" or C == "{" { Dep = Dep + 1 }
+        elif C == ")" or C == "]" or C == "}" { Dep = Dep - 1 }
+        elif C == "=" and Dep == 0 { return P[0:I].strip() }
+        I = I + 1
+    }
+    return P.strip()
+}
+
+# Preenche cada funcao com params/tipos/sinais semanticos.
+funct AnalisarFuncoes(str Src) {
+    list Funcs = FuncoesTopo(Src);
+    list Out = [];
+    for each F in Funcs {
+        str Pr = F["params"].strip();
+        list Partes = [];
+        if Pr != "" { Partes = _DividirTopo(Pr, ",") }
+        list Tipos = [];
+        list NomesP = [];
+        for each Part in Partes {
+            str P = _SemDefault(str(Part));
+            str P2 = P.replace("\t", " ").replace("\n", " ");
+            list Toks = [];
+            for each T in P2.split(" ") { if T.strip() != "" { Toks.append(T.strip()) } }
+            if len(Toks) == 0 {
+                Tipos.append("");
+                NomesP.append("")
+            } elif len(Toks) == 1 {
+                Tipos.append("");
+                NomesP.append(Toks[0])
+            } else {
+                Tipos.append(Toks[0]);
+                NomesP.append(Toks[len(Toks) - 1])
+            }
+        }
+        str Corpo = F["corpo"];
+        str Low = Corpo.lower();
+        bool Markup = False;
+        if Corpo.find("_JsxTag(") >= 0 or Corpo.find("_JsxComp(") >= 0 or Corpo.find("_JsxFrag(") >= 0 { Markup = True }
+        if Markup == False and R_JSX_TAG.search(Corpo) == True { Markup = True }
+        bool Children = False;
+        if Corpo.find("\"children\"") >= 0 or Corpo.find("'children'") >= 0 { Children = True }
+        F["params_lista"] = Partes;
+        F["nparams"] = len(Partes);
+        F["tipos"] = Tipos;
+        F["nomes_param"] = NomesP;
+        F["markup"] = Markup;
+        F["children"] = Children;
+        F["retorna"] = Corpo.find("return") >= 0;
+        F["corpo_low"] = Low;
+        Out.append(F)
+    }
+    return Out
+}
+
+funct _PontuarEntrada(dict F, list Todas) {
+    int Score = 0;
+    if F["privada"] == True { Score = Score - 25 }
+    int Np = F["nparams"];
+    if Np == 1 { Score = Score + 40 }
+    elif Np == 2 { Score = Score + 35 }
+    elif Np == 0 { Score = Score + 8 }
+    else { Score = Score + 5 }
+    list Tipos = F["tipos"];
+    if Np >= 1 and Tipos[0] == "dict" { Score = Score + 20 }
+    if Np >= 2 and Tipos[1] == "dict" { Score = Score + 10 }
+    if F["markup"] == True { Score = Score + 35 }
+    if F["children"] == True { Score = Score + 10 }
+    if F["retorna"] == True { Score = Score + 5 }
+    str Corpo = F["corpo"];
+    if Np >= 1 {
+        str Pn = F["nomes_param"][0];
+        if Pn != "" and (Corpo.find(Pn + "[") >= 0 or Corpo.find(Pn + ".get(") >= 0 or Corpo.find(Pn + ".has(") >= 0) { Score = Score + 8 }
+    }
+    if Corpo.find("useState(") >= 0 or Corpo.find("useReducer(") >= 0 { Score = Score + 10 }
+    if Corpo.find("\"title\"") >= 0 or Corpo.find("'title'") >= 0 { Score = Score + 8 }
+    bool Referenciada = False;
+    bool ReferenciaOutras = False;
+    for each O in Todas {
+        if O["nome"] == F["nome"] { continue }
+        str Oc = O["corpo"];
+        if _ContemIdent(Oc, F["nome"]) == True { Referenciada = True }
+        if _ContemIdent(Corpo, O["nome"]) == True { ReferenciaOutras = True }
+    }
+    if Referenciada == True { Score = Score - 60 }
+    if ReferenciaOutras == True { Score = Score + 15 }
+    if F["markup"] == False and Np == 0 { Score = Score - 20 }
+    return Score
+}
+
+funct _Escolher(list Funcs) {
+    if len(Funcs) == 0 { return Null }
+    Melhor = Null;
+    int MelhorP = -999999;
+    int MelhorTam = -1;
+    for each F in Funcs {
+        int P = _PontuarEntrada(F, Funcs);
+        int Tam = len(F["corpo"]);
+        if P > MelhorP or (P == MelhorP and Tam > MelhorTam) {
+            Melhor = F;
+            MelhorP = P;
+            MelhorTam = Tam
+        }
+    }
+    return Melhor
+}
+
+funct EscolherEntrada(str Src) {
+    return _Escolher(AnalisarFuncoes(Src))
+}
+
+funct NomeEntrada(str Src) {
+    F = EscolherEntrada(Src);
+    if F == Null { return "" }
+    return F["nome"]
+}
+
+funct NomesEntrada(str Src) {
+    list Out = [];
+    for each F in AnalisarFuncoes(Src) {
+        if F["privada"] == False { Out.append(F["nome"]) }
+    }
+    return Out
+}
+
+funct _ContemQualquer(str H, list Agulhas) {
+    for each A in Agulhas {
+        if H.find(A) >= 0 { return True }
+    }
+    return False
+}
+
+funct _TemVerboHttp(list Funcs) {
+    for each F in Funcs {
+        str N = F["nome"];
+        if N == "Get" or N == "Post" or N == "Put" or N == "Patch" or N == "Delete" { return True }
+    }
+    return False
+}
+
+# Nome da variavel de topo que guarda um caminho ("/..."): o arquivo de
+# redirect pode chamar a variavel de qualquer coisa.  Devolve "" se nao houver.
+funct NomeVariavelCaminho(str Src) {
+    list M = R_ASSIGN_PATH.findall(Src);
+    if len(M) == 0 { return "" }
+    G = M[0];
+    if type(G) == "list" {
+        if len(G) > 0 { return str(G[0]) }
+        return ""
+    }
+    return str(G)
+}
+
+# Existe algum arquivo-fonte (.pr/.fhx) nesta arvore?  Usado para andar so
+# por pastas que contem codigo do projeto, sem depender de nomes de pasta.
+funct TemFonte(str Dir) {
+    if os.isdir(Dir) == False { return False }
+    list Itens = [];
+    try { Itens = os.ls(Dir) } catch (Exception E) { return False }
+    for each It in Itens {
+        str Nome = It["name"];
+        if It["type"] == "dir" {
+            if TemFonte(Dir + "/" + Nome) == True { return True }
+        } elif Nome.endswith(".pr") == True or Nome.endswith(".fhx") == True {
+            return True
+        }
+    }
+    return False
+}
+
+# Sinais de que o arquivo usa o contexto de requisicao (usado so para
+# localizar a pasta de rotas pela semantica do codigo).
+funct UsaContexto(str Src) {
+    list Chaves = ["\"title\"", "'title'", "\"path\"", "'path'", "\"params\"", "'params'", "\"cookies\"", "'cookies'", "\"body\"", "'body'", "\"children\"", "'children'", "\"method\"", "'method'", "\"headers\"", "'headers'"];
+    for each K in Chaves {
+        if Src.find(K) >= 0 { return True }
+    }
+    return False
+}
+
+# Classifica o arquivo apenas pelo conteudo.  Devolve dict com "tipo"
+# ("page", "layout", "loading", "error", "notfound", "middleware", "route",
+#  "redirect", "ignore") e "entrada" (nome da funct escolhida).
+funct ClassificarFonte(str Src) {
+    list Funcs = AnalisarFuncoes(Src);
+    if len(Funcs) == 0 {
+        if NomeVariavelCaminho(Src) != "" {
+            return {"tipo": "redirect", "entrada": "", "markup": False, "nparams": 0}
+        }
+        return {"tipo": "ignore", "entrada": "", "markup": False, "nparams": 0}
+    }
+    if _TemVerboHttp(Funcs) == True {
+        return {"tipo": "route", "entrada": "", "markup": False, "nparams": 0}
+    }
+    F = _Escolher(Funcs);
+    if F == Null { return {"tipo": "ignore", "entrada": "", "markup": False, "nparams": 0} }
+    str Corpo = F["corpo"];
+    str Low = Corpo.lower();
+    int Np = F["nparams"];
+    bool Markup = F["markup"];
+    list Tipos = F["tipos"];
+    dict R = {"tipo": "page", "entrada": F["nome"], "markup": Markup, "nparams": Np};
+
+    # boundary (error/not-found): entrada com markup que representa 404 ou
+    # erro.  Pode receber (Ctx, Err) — dois dicts — ou apenas (Ctx).
+    list Nf = ["404", "not found", "not-found", "não encontr", "nao encontr", "não existe", "nao existe", "inexistente", "pagina nao encontrada", "página não encontrada"];
+    list ErrSig = ["erro interno", "internal server error", "internal error", "algo deu errado", "ocorreu um erro", "falha inesperada", "erro 500", "500 —", "500 -", "<h1>500"];
+    if Markup == True {
+        if Np >= 2 {
+            str T2 = Tipos[1];
+            if T2 == "dict" or T2 == "" {
+                if _ContemQualquer(Low, Nf) == True {
+                    R["tipo"] = "notfound";
+                    return R
+                }
+                R["tipo"] = "error";
+                return R
+            }
+        } else {
+            if _ContemQualquer(Low, Nf) == True {
+                R["tipo"] = "notfound";
+                return R
+            }
+            if _ContemQualquer(Low, ErrSig) == True {
+                R["tipo"] = "error";
+                return R
+            }
+        }
+    }
+
+    # layout: usa Ctx["children"]; wrapper que so devolve children nao
+    # acrescenta nada e e ignorado.
+    if F["children"] == True {
+        if Markup == True { R["tipo"] = "layout" } else { R["tipo"] = "ignore" }
+        return R
+    }
+
+    if Markup == False {
+        list Mid = ["\"redirect\"", "'redirect'", "\"resposta\"", "'resposta'", "\"error\"", "'error'", "Redirecionar(", "Respondido(", "JsonCtx(", "NaoEncontrado(", "ErroHttp("];
+        if _ContemQualquer(Corpo, Mid) == True {
+            if Corpo.find("JsonCtx(") < 0 and Corpo.find("Respondido(") < 0 {
+                R["tipo"] = "middleware";
+                return R
+            }
+        }
+        if Np >= 1 {
+            str Pn0 = "";
+            if len(F["nomes_param"]) > 0 { Pn0 = str(F["nomes_param"][0]) }
+            bool UsaCtx = False;
+            if Pn0 != "" and (Corpo.find(Pn0 + "[") >= 0 or Corpo.find(Pn0 + ".get(") >= 0 or Corpo.find(Pn0 + ".set(") >= 0) { UsaCtx = True }
+            bool DevolveControle = False;
+            if Low.find("return null") >= 0 or Low.find("return true") >= 0 or Low.find("return false") >= 0 { DevolveControle = True }
+            bool DevolveResposta = Corpo.find("JinkerResponse") >= 0 or Corpo.find("return {") >= 0 or Corpo.find("return [") >= 0 or Corpo.find("return \"") >= 0 or Corpo.find("return '") >= 0;
+            # middleware que so ajusta o Ctx e devolve Null/True/False
+            if UsaCtx == True and DevolveControle == True and DevolveResposta == False {
+                R["tipo"] = "middleware";
+                return R
+            }
+            R["tipo"] = "route";
+            return R
+        }
+        R["tipo"] = "ignore";
+        return R
+    }
+
+    # loading: UI de carregamento (sem titulo de pagina)
+    list Load = ["carregando", "loading", "aguarde", "spinner"];
+    if _ContemQualquer(Low, Load) == True {
+        if Low.find("\"title\"") < 0 and Low.find("'title'") < 0 {
+            R["tipo"] = "loading";
+            return R
+        }
+    }
+    return R
+}
+
+funct ClassificarArquivo(str Caminho) {
+    str Src = os.readFile(Caminho);
+    return ClassificarFonte(Src)
+}
+
+funct PapelDoArquivo(str Caminho) {
+    return str(ClassificarArquivo(Caminho).get("tipo", "ignore"))
+}

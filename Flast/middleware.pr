@@ -1,64 +1,69 @@
 # Flast — Middleware
 #
-# Equivalente ao `middleware.ts` do Next.js.  Um arquivo `middleware.pr`
-# dentro de `app/` (ou de qualquer segmento) intercepta as requisicoes das
-# paginas daquele segmento ANTES de a pagina rodar.
+# Qualquer arquivo-fonte dentro da arvore de rotas cuja funcao de entrada
+# seja reconhecida pelo conteudo como middleware intercepta as requisicoes
+# das paginas/handlers daquele segmento ANTES de eles rodarem.  O nome do
+# arquivo, da pasta e da funcao e livre.
 #
-# O arquivo precisa declarar (variaveis de topo, lidas quando o middleware
-# for carregado):
+# O que caracteriza um middleware (inferido pelo analisador de conteudo):
+#   - a funcao de entrada recebe o Ctx, nao devolve markup e manipula o
+#     estado/controle do Ctx (redirecionar, responder, marcar erro) ou
+#     devolve Null/True/False para deixar passar.
 #
-#   Filtro = "/admin"            # so roda para paths que comecam com isso
-#                                 # ("" ou "/" = roda para todo o segmento)
-#   funct Handle(Ctx) { ... }    # recebe o Ctx; devolve:
-#                                 #   Null               -> deixa passar
-#                                 #   bool True          -> deixa passar
-#                                 #   dict {status, body} -> responde e para
-#                                 #   dict {redirect, status} -> redireciona
+# Prefixo opcional: uma variavel de topo cujo valor e um caminho ("/...").
+# Se existir, o middleware so roda para paths que comecam com esse prefixo;
+# sem ela, vale para todo o segmento.  A variavel pode ter qualquer nome.
 #
-# Exemplo (app/admin/middleware.pr):
+# Exemplo (arquivo em qualquer pasta/segmento):
 #
-#   Filtro = "/admin"
+#   Alvo = "/admin"
 #
-#   funct Handle(Ctx) {
+#   funct Intercepta(dict Ctx) {
 #       if Ctx["cookies"].has("session") == False {
 #           Redirecionar(Ctx, "/login", 307)
 #       }
 #       return Null
 #   }
 #
-# O Flast chama `Handle(Ctx)` e inspeciona o Ctx de volta: se houver
-# `Ctx["redirect"]`, `Ctx["resposta"]` ou `Ctx["error"]`, a requisicao para
-# ali (o mesmo modelo dos helpers de ctx.pr).
+# O Flast chama a funcao de entrada com o Ctx e inspeciona o Ctx de volta:
+# se houver `Ctx["redirect"]`, `Ctx["resposta"]` ou `Ctx["error"]`, a
+# requisicao para ali (o mesmo modelo dos helpers de ctx.pr).  A funcao
+# tambem pode devolver um dict com as chaves "redirect", "status" ou "error".
 
-# Aplica o middleware Mw (dict {handle, filtro}) ao Ctx.  Devolve True se
-# pode continuar (passou), False se respondeu/redirecionou/errou.
+# Aplica o middleware Mw (dict {"fn", "prefixo", "nargs"}) ao Ctx.
+# Devolve True se pode continuar (passou), False se respondeu/redirecionou/errou.
 funct Aplicar(Object Mw, Object Ctx) {
     if Mw == Null { return True }
-    str Filtro = Mw.get("filtro", "")
-    if Filtro != "" and Filtro != "/" {
+    str Prefixo = str(Mw.get("prefixo", ""))
+    if Prefixo != "" and Prefixo != "/" {
         str P = Ctx["path"]
         bool Casa = False
-        if P == Filtro { Casa = True }
-        elif P.startswith(Filtro + "/") { Casa = True }
+        if P == Prefixo { Casa = True }
+        elif P.startswith(Prefixo + "/") { Casa = True }
         if Casa == False { return True }
     }
-    Object H = Mw.get("handle", Null)
+    Object H = Mw.get("fn", Null)
     if H == Null { return True }
 
     AntesRedirect = Ctx["redirect"]
     AntesResposta = Ctx["resposta"]
     AntesErro = Ctx["error"]
 
-    Ret = H(Ctx)
+    Ret = Null;
+    if int(Mw.get("nargs", 1)) >= 2 {
+        Ret = H(Ctx, Ctx)
+    } else {
+        Ret = H(Ctx)
+    }
 
     if Ctx["redirect"] != AntesRedirect and Ctx["redirect"] != Null { return False }
     if Ctx["resposta"] != AntesResposta and Ctx["resposta"] != Null { return False }
     if Ctx["error"] != AntesErro and Ctx["error"] != Null { return False }
 
-    # o middleware pode devolver a decisao como dict (estilo NextResponse)
+    # a decisao tambem pode vir como dict devolvido pela funcao
     if Ret != Null and type(Ret) == "dict" {
         if Ret.has("redirect") {
-            Ctx["redirect"] = {"destino": str(Ret["redirect"]), "status": int(Ret.get("status", 307))}
+            Ctx["redirect"] = {"alvo": str(Ret["redirect"]), "status": int(Ret.get("status", 307))}
             return False
         }
         if Ret.has("status") {

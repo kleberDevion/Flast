@@ -67,7 +67,7 @@
     "flast.lsp": {
      "type": "string",
      "default": "",
-     "description": "Caminho do flast-lsp.pr. Vazio = o que vem embutido na extens\u00e3o."
+     "description": "Caminho do servidor LSP. Vazio = o que vem embutido na extens\u00e3o."
     }
    }
   },
@@ -84,7 +84,39 @@
     "uiTheme": "vs-dark",
     "path": "./themes/flast-dark.json"
    }
-  ]
+  ],
+  "configurationDefaults": {
+   "[fhx]": {
+    "editor.tokenColorCustomizations": {
+     "textMateRules": [
+      {
+       "scope": "punctuation.definition.tag.begin.fhx, punctuation.definition.tag.end.fhx, punctuation.definition.tag.fhx",
+       "settings": {
+        "foreground": "#808080"
+       }
+      },
+      {
+       "scope": "entity.name.tag.fhx",
+       "settings": {
+        "foreground": "#4EC9B0"
+       }
+      },
+      {
+       "scope": "entity.other.attribute-name.fhx",
+       "settings": {
+        "foreground": "#9CDCFE"
+       }
+      },
+      {
+       "scope": "punctuation.definition.expression.begin.fhx, punctuation.definition.expression.end.fhx",
+       "settings": {
+        "foreground": "#569CD6"
+       }
+      }
+     ]
+    }
+   }
+  }
  },
  "dependencies": {
   "vscode-languageclient": "^8.1.0"

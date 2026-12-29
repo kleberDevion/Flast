@@ -1,20 +1,17 @@
 # Flast — Priority (tabela de prioridades de componente / tag)
 #
-# Mesmo espirito de "evaluate precedence" de CSS e da resolucao de tags do
-# React/DOM: quando dois componentes ou tags co-existem no mesmo escopo,
-# QUAL vence?
+# Quando dois componentes ou tags co-existem no mesmo escopo, qual vence?
 #
 # A tabela abaixo define a prioridade numerica (menor = mais forte).  Ela
 # e consultada por `Priority.Resolver` para escolher o componente vencedor
-# quando a pagina registra mais de um candidato (ex.: um `Titulo` de
-# `components.pr` vs um `Titulo` de `app/layout.pr`).
+# quando ha mais de um candidato (ex.: um componente do segmento local vs
+# um componente importado de outro modulo).
 #
 #   PRIORIDADE          VALOR   EXEMPLO
 #   ------------------  -----   ------------------------------------------
 #   component-override    1      componente definido no segmento vence o
-#                                herdado do segmento pai (como CSS
-#                                "mais perto do elemento vence")
-#   component-local       2      componente declarado no proprio page.pr
+#                                herdado do segmento pai
+#   component-local       2      componente declarado no proprio arquivo
 #   component-import      3      componente importado de outro modulo
 #   tag-structural        4      tag estrutural do documento:
 #                                html, head, body, meta, link, script, title
@@ -26,7 +23,7 @@
 # O CSS tem precedencia propria (specificity): id(100) > classe(10) >
 # tag(1); empate: ordem de declaracao (o ultimo vence).  O Flast oferece
 # `Priority.CssSpec` e `Priority.CssOrdenar` para ordenar regras nesse
-# criterio (o `styles.css` e emitido na ordem resultante).
+# criterio.
 
 # Nome canonico da prioridade
 funct Definir(str Nome) {

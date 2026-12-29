@@ -1,14 +1,15 @@
 # Flast — leitura do `project.config.flast`
 #
-# Arquivo no estilo do package.json do Next, mas com a escada "pai:filho"
-# da linguagem Jinga:
+# Arquivo de configuracao do projeto com a escada "pai:filho" da linguagem
+# Jinga:
 #
-#   name: centralmk
-#   scripts:
-#     dev: jinga main.pr
-#     build: jinga Flast/flast-build.pr .
-#   bin:
-#     flast-build: Flast/flast-build.pr
+#   name: meu-app
+#   static: assets
+#   public: publico
+#   build:
+#     carregadores: carregador.pr
+#     funcao: Inicia
+#     pacote: Flast
 #
 # Devolve um dict com chaves de primeiro nivel; o valor e str (folha) ou
 # dict (bloco).  Linhas em branco e comecando com `#` sao ignoradas.

@@ -1,5 +1,6 @@
 **
 !package.json
+!package-lock.json
 !language-configuration.json
 !syntaxes/**
 !themes/**
@@ -8,3 +9,4 @@
 !README.md
 !images/**
 !file-icons.json
+!node_modules/**

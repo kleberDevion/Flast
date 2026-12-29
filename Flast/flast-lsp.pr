@@ -16,6 +16,7 @@ import regex
 from './flast-jsx' import Transpilar
 from './flast-jsx' import LerElemento
 from './flast-jsx' import InicioJsx
+from './flast-analise' import AnalisarFuncoes, TemFonte
 
 # ---------------------------------------------------------------------------
 # Estado
@@ -104,39 +105,22 @@ funct Enviar(dict Msg) {
 # ---------------------------------------------------------------------------
 
 funct AcharRaiz(Uri) {
-    str P = Uri;
-    P = P.replace("file://", "");
-    str D = P;
-    int B = D.rfind("/");
-    if B >= 0 { D = D[0:B] }
-    while D != "" and D != "/" {
-        if os.isdir(D + "/app") == True or os.isfile(D + "/main.pr") == True { return D }
-        int B2 = D.rfind("/");
-        if B2 <= 0 { break }
-        D = D[0:B2]
-    }
     if Raiz != "" { return Raiz }
     return os.cwd()
 }
 
-funct TemFunctPorNome(Src, Nome) {
-    if Src.find("funct " + Nome + "(") >= 0 { return True }
-    if Src.find("funct " + Nome + " (") >= 0 { return True }
-    return False
-}
-
-# Coleta os `funct NomeMaiusculo(...)` em .pr/.fhx do projeto -> {nome: [arquivo, linha]}
-# Re: funct NomeMaiusculo(params) em uma linha
-R_FUNCT = regex.compile(r"(?m)^\s*funct\s+([A-Z][\w.]*)\s*\(([^)]*)\)");
-
+# Coleta as funcoes de topo de todos os .pr/.fhx do projeto ->
+# {nome: [arquivo, linha, texto_da_linha]}.  Nenhum nome e reservado: a
+# descoberta le a declaracao no codigo.
 funct ColetarComponentes(Dir, dict Mapa) {
     if os.isdir(Dir) == False { return Mapa }
     list Itens = os.ls(Dir);
     for each It in Itens {
         str Nome = It["name"];
-        if Nome == ".git" or Nome == "flast.gerado" or Nome == "__pycache__" { continue }
         if It["type"] == "dir" {
-            ColetarComponentes(Dir + "/" + Nome, Mapa);
+            if TemFonte(Dir + "/" + Nome) == True {
+                ColetarComponentes(Dir + "/" + Nome, Mapa)
+            }
             continue
         }
         if Nome.endswith(".pr") == False and Nome.endswith(".fhx") == False { continue }
@@ -144,21 +128,19 @@ funct ColetarComponentes(Dir, dict Mapa) {
         str Src = "";
         try { Src = os.readFile(Arq) } catch (Exception E) { continue }
         list Linhas = Src.split("\n");
-        int L = 0;
-        while L < len(Linhas) {
-            str T = Linhas[L];
-            bool Achou = R_FUNCT.search(T);
-            if Achou == True {
-                list M = R_FUNCT.findall(T);
-                if len(M) > 0 {
-                    G = M[0];
-                    str Fn = G[0];
-                    if len(Fn) > 0 and Mapa.has(Fn) == False {
-                        Mapa[Fn] = [Arq, L, T.strip()]
-                    }
-                }
+        for each F in AnalisarFuncoes(Src) {
+            str Fn = str(F["nome"]);
+            if Fn == "" or Mapa.has(Fn) == True { continue }
+            int Pos = int(F["pos"]);
+            int L = 0;
+            int K = 0;
+            while K < Pos and K < len(Src) {
+                if Src[K] == "\n" { L = L + 1 }
+                K = K + 1
             }
-            L = L + 1
+            str T = "";
+            if L < len(Linhas) { T = str(Linhas[L]) }
+            Mapa[Fn] = [Arq, L, T.strip()]
         }
     }
     return Mapa
@@ -277,6 +259,10 @@ funct HInitialize(Params) {
     elif Params.has("rootPath") {
         Raiz = str(Params["rootPath"])
     }
+    if Raiz == "" and Params.has("workspaceFolders") {
+        list Ws = Params["workspaceFolders"];
+        if len(Ws) > 0 and Ws[0].has("uri") { Raiz = str(Ws[0]["uri"]).replace("file://", "") }
+    }
     dict Caps = {
         "textDocumentSync": 1,
         "completionProvider": {"triggerCharacters": ["<", " ", "{"]},
@@ -347,27 +333,28 @@ funct HSymbols(Uri) {
     if Docs.has(Uri) { Texto = Docs[Uri] }
     list Linhas = Texto.split("\n");
     list Syms = [];
-    int L = 0;
-    while L < len(Linhas) {
-        str T = Linhas[L].strip();
-        if T.startswith("funct ") {
-            int Par = T.find("(");
-            if Par > 0 {
-                str Nome = T[6:Par].strip();
-                str Params = T[Par + 1:];
-                int Fecha = Params.find(")");
-                if Fecha >= 0 { Params = Params[0:Fecha] }
-                dict Sym = {
-                    "name": Nome,
-                    "kind": 12,
-                    "detail": Params,
-                    "range": {"start": {"line": L, "character": 0}, "end": {"line": L, "character": len(T)}},
-                    "selectionRange": {"start": {"line": L, "character": 6}, "end": {"line": L, "character": 6 + len(Nome)}}
-                };
-                Syms.append(Sym)
-            }
+    for each F in AnalisarFuncoes(Texto) {
+        int Pos = int(F["pos"]);
+        int L = 0;
+        int K = 0;
+        while K < Pos and K < len(Texto) {
+            if Texto[K] == "\n" { L = L + 1 }
+            K = K + 1
         }
-        L = L + 1
+        str T = "";
+        if L < len(Linhas) { T = str(Linhas[L]).strip() }
+        str Nome = str(F["nome"]);
+        str Params = str(F["params"]);
+        int Col = T.find(Nome);
+        if Col < 0 { Col = 0 }
+        dict Sym = {
+            "name": Nome,
+            "kind": 12,
+            "detail": Params,
+            "range": {"start": {"line": L, "character": 0}, "end": {"line": L, "character": len(T)}},
+            "selectionRange": {"start": {"line": L, "character": Col}, "end": {"line": L, "character": Col + len(Nome)}}
+        };
+        Syms.append(Sym)
     }
     return Syms
 }

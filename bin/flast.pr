@@ -28,6 +28,11 @@ funct LibFlast() {
     return "."
 }
 
+# Aspas seguras para o shell (usado so em comandos montados pela CLI).
+funct _ShellQuote(str S) {
+    return "'" + S.replace("'", "'\"'\"'") + "'"
+}
+
 funct Uso() {
     post("flast " + VERSAO + " — CLI do Flast");
     post("");
@@ -61,11 +66,40 @@ funct CmdBuild(list Args) {
         sys.stderr.write("flast: nao achei flast-build.pr em " + Build + "\n");
         return 1
     }
-    post("flast: compilando " + Proj + "...");
-    list Cmd = ["jinga", Build, Proj];
-    for each E in Extras { Cmd.append(E) }
-    os.cmd("jinga " + Build + " " + Proj + " " + " ".join(Extras));
+    post("flast: compilando " + Proj);
+    str Cmd = "jinga " + _ShellQuote(Build) + " " + _ShellQuote(Proj);
+    for each E in Extras { Cmd = Cmd + " " + _ShellQuote(str(E)) }
+    os.cmd(Cmd);
     return 0
+}
+
+# Procura o arquivo de entrada do projeto pelo conteudo: o .pr que chama
+# a API de execucao do Flast (`Flast.Run()`/`Flast.Serve()`).  Nenhum nome
+# de arquivo e reservado.
+funct AcharEntrada(Dir, str Rel, list Achados) {
+    list Itens = os.ls(Dir);
+    for each It in Itens {
+        str Nome = It["name"];
+        if Nome.startswith(".") { continue }
+        if It["type"] == "dir" {
+            str SubRel = Nome;
+            if Rel != "" { SubRel = Rel + "/" + Nome }
+            AcharEntrada(Dir + "/" + Nome, SubRel, Achados);
+            continue
+        }
+        if Nome.endswith(".pr") == False { continue }
+        str Src = "";
+        try { Src = os.readFile(Dir + "/" + Nome) } catch (Exception E) { continue }
+        bool EhEntrada = False;
+        if Src.find("Flast.Run(") >= 0 or Src.find("Flast.Serve(") >= 0 { EhEntrada = True }
+        if Src.find(".Run(") >= 0 or Src.find(".Serve(") >= 0 { EhEntrada = True }
+        if EhEntrada == True {
+            str Arq = Nome;
+            if Rel != "" { Arq = Rel + "/" + Nome }
+            Achados.append(Arq)
+        }
+    }
+    return Achados
 }
 
 funct CmdRun(list Args) {
@@ -81,14 +115,28 @@ funct CmdRun(list Args) {
     }
     int Rc = CmdBuild(["flast", "build", Proj]);
     if Rc != 0 { return Rc }
-    str Main = Proj + "/main.pr";
-    if os.isfile(Main) == False {
-        sys.stderr.write("flast: nao achei main.pr em " + Proj + "\n");
+    list Achados = [];
+    AcharEntrada(Proj, "", Achados);
+    if len(Achados) == 0 {
+        sys.stderr.write("flast: nao achei arquivo de entrada com Flast.Run()/Flast.Serve() em " + Proj + "\n");
         return 1
     }
-    if Porta != "" { os.cmd("export FLAST_PORT=" + Porta) }
-    post("flast: subindo " + Main + "...");
-    os.cmd("jinga " + Main);
+    # prefere o arquivo mais raso (mais perto da raiz do projeto)
+    str Main = str(Achados[0]);
+    for each C in Achados {
+        str At = str(C);
+        if len(At) < len(Main) and Proj != "." { Main = At }
+        elif len(At) < len(Main) { Main = At }
+    }
+    str Caminho = Proj + "/" + Main;
+    if os.isfile(Caminho) == False {
+        sys.stderr.write("flast: entrada nao encontrada: " + Caminho + "\n");
+        return 1
+    }
+    str Env = "";
+    if Porta != "" { Env = "FLAST_PORT=" + _ShellQuote(Porta) + " " }
+    post("flast: subindo " + Caminho + "...");
+    os.cmd(Env + "jinga " + _ShellQuote(Caminho));
     return 0
 }
 
@@ -98,9 +146,7 @@ funct CmdLsp(list Args) {
         sys.stderr.write("flast: nao achei flast-lsp.pr em " + Lsp + "\n");
         return 1
     }
-    list Cmd = ["jinga", Lsp];
-    if len(Args) > 2 { Cmd.append(Args[2]) }
-    os.cmd("jinga " + Lsp);
+    os.cmd("jinga " + _ShellQuote(Lsp));
     return 0
 }
 

@@ -55,11 +55,11 @@ funct Documento(Object Ctx, Object Corpo) {
     return Doctype() + "\n<html lang=\"pt\">\n" + HeadHtml(Titulo, Descricao, Estilos, Scripts) + "<body>\n" + Corpo + "\n</body>\n</html>"
 }
 
-# Lista simples: RenderItem e uma funct(Item) -> html
-funct Lista(Object Itens, Object RenderItem) {
+# Lista simples: MontaItem e uma funct(Item) -> html
+funct Lista(Object Itens, Object MontaItem) {
     str S = "<ul>\n";
     for each It in Itens {
-        S = S + "  <li>" + RenderItem(It) + "</li>\n"
+        S = S + "  <li>" + MontaItem(It) + "</li>\n"
     }
     S = S + "</ul>";
     return S

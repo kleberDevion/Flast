@@ -1,10 +1,8 @@
 # Flast — Ctx (contexto da requisicao)
 #
-# Toda `page.pr`, `layout.pr`, `loading.pr`, `error.pr`, `not-found.pr` e
-# `route.pr` recebe um `Ctx` — um dict com tudo que a requisicao trouxe e
-# alguns utilitarios de navegacao.  O contrato imita o que o Next.js entrega
-# como props (params, searchParams) mais o que ele expoe por
-# `headers()`/`cookies()`/`redirect()`/`notFound()`.
+# Toda pagina, layout, boundary (erro/404), middleware e handler de rota
+# recebe um `Ctx` — um dict com tudo que a requisicao trouxe e alguns
+# utilitarios de navegacao.
 #
 #   Ctx["path"]        -> "/users/42"
 #   Ctx["method"]      -> "GET"
@@ -13,7 +11,7 @@
 #   Ctx["query"]       -> {"q": "termo"}          (atalho: 1 valor por chave)
 #   Ctx["headers"]     -> dict (nomes originais)
 #   Ctx["cookies"]     -> dict {nome: valor}      (do header Cookie)
-#   Ctx["body"]        -> dict/lista/texto do corpo (route.pr)
+#   Ctx["body"]        -> dict/lista/texto do corpo (handler de rota)
 #   Ctx["status"]      -> status HTTP corrente
 #   Ctx["headers_out"] -> dict de cabecalhos que a pagina quer mandar
 #   Ctx["set_cookies"] -> lista de strings "nome=valor; Path=/..."
@@ -21,13 +19,13 @@
 #   Ctx["host"]        -> host[:porta]
 #   Ctx["scheme"]      -> "http" ou "https"
 #
-# Funcoes auxiliares (importadas de `framework/ctx`):
-#   Redirecionar(Ctx, Destino, Status=307)  -> marca redirect no Ctx
+# Funcoes auxiliares (importadas de `Flast.ctx`):
+#   Redirecionar(Ctx, Alvo, Status=307)     -> marca redirect no Ctx
 #   NaoEncontrado(Ctx)                      -> marca 404 no Ctx
 #   ErroHttp(Ctx, Status, Mensagem)         -> marca erro no Ctx
-#   Respondido(Ctx, Status, Corpo)          -> marca resposta pronta (route)
+#   Respondido(Ctx, Status, Corpo)          -> marca resposta pronta (rota)
 #   JsonCtx(Ctx, Dados, Status=200)         -> resposta JSON pronta
-#   EhRedirect(Ctx) / EhNaoEncontrado(Ctx) / EhResposta(Ctx)
+#   EhRedirect(Ctx) / EhNaoEncontrado(Ctx) / EhResposta(Ctx) / EhErro(Ctx)
 
 # ---------------------------------------------------------------------------
 # Construcao do contexto a partir de um request do jinker
@@ -135,8 +133,8 @@ funct Montar(Object Req, Object Params, RouteBody) {
 # Helpers de navegacao e resposta
 # ---------------------------------------------------------------------------
 
-funct Redirecionar(Object Ctx, Object Destino, Object Status) {
-    Ctx["redirect"] = {"destino": Destino, "status": Status}
+funct Redirecionar(Object Ctx, Object Alvo, Object Status) {
+    Ctx["redirect"] = {"alvo": Alvo, "status": Status}
     return Null
 }
 

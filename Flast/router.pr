@@ -1,39 +1,7 @@
 import os
+import regex
+from './flast-analise' import ClassificarFonte, TemFonte
 
-# Flast — Router
-#
-# Varre a pasta `app/` (file-system routing, igual ao App Router do Next.js)
-# e transforma a arvore de arquivos em rotas:
-#
-#   app/page.pr                 -> GET /                  (pagina)
-#   app/users/page.pr           -> GET /users             (pagina)
-#   app/users/[Id]/page.pr      -> GET /users/<Id>        (segmento dinamico)
-#   app/docs/[...Slug]/page.pr  -> GET /docs/<Slug>       (catch-all)
-#   app/api/ping/route.pr       -> verbo /api/ping        (route handler HTTP)
-#   app/old/route.301.pr        -> redirect 301 /old -> (destino no arquivo)
-#   app/(Grupo)/x/page.pr       -> GET /x                 (grupo: sem segmento)
-#   app/_privado/...            -> ignorado (pasta privada)
-#
-# Arquivos especiais por segmento: page.pr, route.pr, layout.pr, loading.pr,
-# error.pr, not-found.pr, middleware.pr.
-#
-# A lib jinker so casa um path param por segmento e nao tem catch-all; por
-# isso o casamento da URL inteira (ordem, parametros, catch-all) e feito
-# aqui em Jinga.
-
-# ---------------------------------------------------------------------------
-# Helpers de segmento
-# ---------------------------------------------------------------------------
-
-funct EhGrupo(Object Seg) {
-    if Seg.startswith("(") and Seg.endswith(")") { return True }
-    return False
-}
-
-funct EhPrivado(Object Seg) {
-    if Seg.startswith("_") { return True }
-    return False
-}
 
 funct EhCatchAll(Object Seg) {
     if Seg.startswith("[...") and Seg.endswith("]") and len(Seg) > 5 { return True }
@@ -78,7 +46,6 @@ funct NomeSemExt(Object Nome) {
 funct SegsUrl(Object Segs) {
     list Saida = [];
     for each S in Segs {
-        if EhGrupo(S) or EhPrivado(S) { continue }
         Saida.append(S)
     }
     return Saida
@@ -90,222 +57,153 @@ funct UrlDe(Object Segs) {
     return "/" + "/".join(V)
 }
 
-funct AchaNome(Object Itens, Object Nome) {
-    for each It in Itens {
-        if It["type"] == "file" and It["name"] == Nome { return It["name"] }
-    }
-    return ""
-}
-
-# `route.301.pr`, `route.permanent.pr`, `route.302.pr` ... -> redirect.
-# `route.pr` e o route handler HTTP (nao conta).
-funct AchaRedirect(Object Itens) {
-    for each It in Itens {
-        if It["type"] != "file" { continue }
-        str N = It["name"];
-        if N.startswith("route.") and N.endswith(".pr") and N != "route.pr" {
-            return N
-        }
-    }
-    return ""
-}
-
 # ---------------------------------------------------------------------------
-# Varredura
+# Varredura: cada arquivo vira uma rota pelo caminho; o papel (page, layout,
+# loading, error, notfound, middleware, route, redirect) e inferido pelo
+# conteudo.  Nenhum nome de arquivo, pasta ou funcao e reservado.
 # ---------------------------------------------------------------------------
-
-funct Walk(Object DirAbs, Object Rel, Object Segs, Object Rotas) {
+funct VarrerRotas(Object DirAbs, Object Rel, Object Segs, Object Rotas, Object HerLay, Object HerLoad, Object HerErr, Object HerNf, Object HerMid) {
     list Itens = os.ls(DirAbs);
-    str Pagina = AchaNome(Itens, "page.pr");
-    str Handler = AchaNome(Itens, "route.pr");
-    str Layout = AchaNome(Itens, "layout.pr");
-    str Loading = AchaNome(Itens, "loading.pr");
-    str Error = AchaNome(Itens, "error.pr");
-    str Notfound = AchaNome(Itens, "not-found.pr");
-    str Midd = AchaNome(Itens, "middleware.pr");
-    str Redir = AchaRedirect(Itens);
-    str LayoutAbs = "";
-    if Layout != "" { LayoutAbs = DirAbs + "/" + Layout }
-    str LoadingAbs = "";
-    if Loading != "" { LoadingAbs = DirAbs + "/" + Loading }
-    str ErrorAbs = "";
-    if Error != "" { ErrorAbs = DirAbs + "/" + Error }
-    str NotfoundAbs = "";
-    if Notfound != "" { NotfoundAbs = DirAbs + "/" + Notfound }
-    str MiddAbs = "";
-    if Midd != "" { MiddAbs = DirAbs + "/" + Midd }
-    str Url = UrlDe(Segs);
-
-    if Pagina != "" {
-        dict Rota = {
-            "tipo": "page",
-            "url": Url,
-            "segs": Segs,
-            "arquivo": DirAbs + "/" + Pagina,
-            "dir": DirAbs,
-            "rel": Rel,
-            "layout": LayoutAbs,
-            "loading": LoadingAbs,
-            "error": ErrorAbs,
-            "notfound": NotfoundAbs,
-            "middleware": MiddAbs,
-            "verbo": ""
-        };
-        Rotas.append(Rota)
+    str LayoutAbs = HerLay;
+    str LoadingAbs = HerLoad;
+    str ErrorAbs = HerErr;
+    str NotfoundAbs = HerNf;
+    str MiddAbs = HerMid;
+    for each ItX in Itens {
+        if ItX["type"] != "file" { continue }
+        str Nx = ItX["name"];
+        if Nx.endswith(".pr") == False and Nx.endswith(".fhx") == False { continue }
+        str ArqX = DirAbs + "/" + Nx;
+        str K = str(ClassificarFonte(os.readFile(ArqX))["tipo"]);
+        if K == "layout" { LayoutAbs = ArqX }
+        elif K == "loading" { LoadingAbs = ArqX }
+        elif K == "error" { ErrorAbs = ArqX }
+        elif K == "notfound" { NotfoundAbs = ArqX }
+        elif K == "middleware" { MiddAbs = ArqX }
     }
-    if Handler != "" {
-        dict Rota = {
-            "tipo": "route",
-            "url": Url,
-            "segs": Segs,
-            "arquivo": DirAbs + "/" + Handler,
-            "dir": DirAbs,
-            "rel": Rel,
-            "layout": LayoutAbs,
-            "loading": LoadingAbs,
-            "error": ErrorAbs,
-            "notfound": NotfoundAbs,
-            "middleware": MiddAbs,
-            "verbo": ""
-        };
-        Rotas.append(Rota)
-    }
-    if Redir != "" {
-        str Verbo = NomeSemExt(Redir).replace("route.", "", 1);
-        dict Rota = {
-            "tipo": "redirect",
-            "url": Url,
-            "segs": Segs,
-            "arquivo": DirAbs + "/" + Redir,
-            "dir": DirAbs,
-            "rel": Rel,
-            "layout": LayoutAbs,
-            "loading": LoadingAbs,
-            "error": ErrorAbs,
-            "notfound": NotfoundAbs,
-            "middleware": MiddAbs,
-            "verbo": Verbo
-        };
-        Rotas.append(Rota)
-    }
-
-    for each D in Itens {
-        if D["type"] != "dir" { continue }
-        str Nome = D["name"];
-        if EhPrivado(Nome) { continue }
-        list Filhos = [];
-        for each S in Segs { Filhos.append(S) }
-        if EhGrupo(Nome) == False { Filhos.append(Nome) }
-        str FilhoRel = Nome;
-        if Rel != "" { FilhoRel = Rel + "/" + Nome }
-        Walk(DirAbs + "/" + Nome, FilhoRel, Filhos, Rotas)
-    }
-}
-
-# Herda loading/error/not-found dos ancestrais para as rotas que nao
-# definem os seus (no Next o boundary do segmento pai cobre os filhos).
-funct HerdarBoundaries(Object Rotas) {
-    for each R in Rotas {
-        list Sr = R["segs"];
-        int K = len(Sr) - 1;
-        while K >= 0 {
-            list Prefixo = [];
-            int I = 0;
-            while I < K {
-                Prefixo.append(Sr[I]);
-                I = I + 1
-            }
-            for each A in Rotas {
-                if A["segs"] == Prefixo {
-                    if A["notfound"] != "" and R["notfound"] == "" { R["notfound"] = A["notfound"] }
-                    if A["error"] != "" and R["error"] == "" { R["error"] = A["error"] }
-                    if A["loading"] != "" and R["loading"] == "" { R["loading"] = A["loading"] }
-                }
-            }
-            K = K - 1
-        }
-    }
-    return Rotas
-}
-
-# ---------------------------------------------------------------------------
-# Convencao Next (pages router): src/pages/<nome>.fhx -> /<nome>
-#   index.fhx        -> /
-#   inicio.fhx       -> /inicio
-#   api/login.fhx    -> /api/login (route handler: Get/Post/...)
-#   _app.fhx, _document.fhx e _*.fhx sao especiais e nao viram rota.
-# ---------------------------------------------------------------------------
-funct EhPageNext(Object Nome) {
-    if Nome.endswith(".fhx") == False and Nome.endswith(".pr") == False { return False }
-    if Nome.startswith("_") { return True }
-    return True
-}
-funct NomeRotaNext(Object Nome) {
-    str N = Nome;
-    int P = N.rfind(".");
-    if P >= 0 { N = N[0:P] }
-    if N == "index" { return "" }
-    return N
-}
-funct WalkNext(Object DirAbs, Object Rel, Object Segs, Object Rotas) {
-    list Itens = os.ls(DirAbs);
     for each It in Itens {
         if It["type"] == "dir" {
             str NomeD = It["name"];
-            if EhPrivado(NomeD) { continue }
+            if TemFonte(DirAbs + "/" + NomeD) == False { continue }
             list Filhos = [];
             for each S in Segs { Filhos.append(S) }
             Filhos.append(NomeD);
             str FilhoRel = NomeD;
             if Rel != "" { FilhoRel = Rel + "/" + NomeD }
-            WalkNext(DirAbs + "/" + NomeD, FilhoRel, Filhos, Rotas);
+            VarrerRotas(DirAbs + "/" + NomeD, FilhoRel, Filhos, Rotas, LayoutAbs, LoadingAbs, ErrorAbs, NotfoundAbs, MiddAbs);
             continue
         }
         str Nome = It["name"];
-        if Nome.startswith("_") { continue }
-        if EhPageNext(Nome) == False { continue }
-        str Base = NomeRotaNext(Nome);
+        if Nome.endswith(".pr") == False and Nome.endswith(".fhx") == False { continue }
+        str Arq = DirAbs + "/" + Nome;
+        str K = str(ClassificarFonte(os.readFile(Arq))["tipo"]);
+        if K != "page" and K != "route" and K != "redirect" { continue }
+        str Base = NomeSemExt(Nome);
         list SegsR = [];
         for each S in Segs { SegsR.append(S) }
         if Base != "" { SegsR.append(Base) }
         str Url = UrlDe(SegsR);
-        str Arq = DirAbs + "/" + Nome;
-        bool EhApi = False;
-        if len(SegsR) > 0 and SegsR[0] == "api" { EhApi = True }
         dict Rota = {
-            "tipo": "route",
+            "tipo": K,
             "url": Url,
             "segs": SegsR,
             "arquivo": Arq,
             "dir": DirAbs,
             "rel": Rel,
-            "layout": "",
-            "loading": "",
-            "error": "",
-            "notfound": "",
-            "middleware": "",
+            "layout": LayoutAbs,
+            "loading": LoadingAbs,
+            "error": ErrorAbs,
+            "notfound": NotfoundAbs,
+            "middleware": MiddAbs,
             "verbo": ""
         };
-        if EhApi == False { Rota["tipo"] = "page" }
         Rotas.append(Rota)
     }
 }
+
+# Extrai links internos (href) de todo o codigo gerado para inferir a rota
+# raiz quando o arquivo dela tem nome arbitrario.
+funct ColetarLinks(Object Dir, list Links) {
+    if os.isdir(Dir) == False { return Links }
+    list Itens = os.ls(Dir);
+    for each It in Itens {
+        if It["type"] == "dir" {
+            str N = It["name"];
+            ColetarLinks(Dir + "/" + N, Links);
+            continue
+        }
+        str Nm = It["name"];
+        if Nm.endswith(".pr") == False and Nm.endswith(".fhx") == False { continue }
+        str S = os.readFile(Dir + "/" + Nm);
+        # literais no codigo gerado podem vir com aspas escapadas (\"); normaliza
+        # so as aspas para a varredura enxergar o caminho inteiro.
+        S = S.replace('\\"', '"');
+        S = S.replace("\\'", "'");
+        # qualquer literal de string com caminho interno ("/..." ou '/...')
+        # conta como referencia: href, props de navegacao, redirects etc.
+        list A = regex.findall(r"\x22(/[^\x22\s]*)\x22", S);
+        for each X in A { Links.append(str(X)) }
+        list B = regex.findall(r"\x27(/[^\x27\s]*)\x27", S);
+        for each Y in B { Links.append(str(Y)) }
+    }
+    return Links
+}
+
+funct InferirRaiz(Object AppDir, list Rotas) {
+    bool TemRaiz = False;
+    for each R in Rotas {
+        if R["tipo"] == "page" and R["url"] == "/" { TemRaiz = True }
+    }
+    if TemRaiz == True { return Rotas }
+    list Links = [];
+    ColetarLinks(AppDir + "/..", Links);
+    bool TemLinkRaiz = False;
+    for each L in Links {
+        if L == "/" { TemLinkRaiz = True }
+    }
+    list Cands = [];
+    for each R in Rotas {
+        if R["tipo"] != "page" { continue }
+        list V = SegsUrl(R["segs"]);
+        if len(V) != 1 { continue }
+        bool Ligado = False;
+        for each L in Links {
+            if L == R["url"] { Ligado = True }
+        }
+        if Ligado == False { Cands.append(R) }
+    }
+    Escolhida = Null;
+    if TemLinkRaiz == True and len(Cands) == 1 {
+        Escolhida = Cands[0]
+    }
+    if Escolhida != Null {
+        Escolhida["segs"] = [];
+        Escolhida["url"] = "/";
+        return Rotas
+    }
+    # app de uma pagina so: a unica rota de topo e a raiz
+    int Topo = 0;
+    Unica = Null;
+    for each R in Rotas {
+        if R["tipo"] == "page" and len(SegsUrl(R["segs"])) == 1 {
+            Topo = Topo + 1;
+            Unica = R
+        }
+    }
+    if Topo == 1 and len(Rotas) == 1 and Unica != Null {
+        Unica["segs"] = [];
+        Unica["url"] = "/"
+    }
+    return Rotas
+}
+
 funct Montar(Object AppDir) {
     list Rotas = [];
+    if AppDir == "" or AppDir == Null { return Rotas }
     if os.isdir(AppDir) == False { return Rotas }
-    if AppDir.endswith("/pages") == True {
-        list Segs = [];
-        WalkNext(AppDir, "", Segs, Rotas);
-        return Ordena(Rotas)
-    }
-    if os.isdir(AppDir + "/../src/pages") == True {
-        list Segs = [];
-        WalkNext(AppDir + "/../src/pages", "", Segs, Rotas);
-        return Ordena(Rotas)
-    }
     list Segs = [];
-    Walk(AppDir, "", Segs, Rotas);
-    HerdarBoundaries(Rotas);
+    VarrerRotas(AppDir, "", Segs, Rotas, "", "", "", "", "");
+    InferirRaiz(AppDir, Rotas);
     return Ordena(Rotas)
 }
 
@@ -425,7 +323,7 @@ funct Achar(Object Rotas, Object Url, Object Tipo) {
     return Null
 }
 
-# O `not-found.pr` do segmento mais profundo que casa com a URL.
+# O arquivo de 404 do segmento mais profundo que casa com a URL.
 funct AcharNotFound(Object Rotas, Object Url) {
     Melhor = Null;
     int MelhorProf = -1;
@@ -456,7 +354,7 @@ funct AcharNotFound(Object Rotas, Object Url) {
 
 funct AcharNotFoundGlobal(Object Rotas) {
     for each R in Rotas {
-        if R["notfound"] != "" and len(R["segs"]) == 0 { return R }
+        if R["notfound"] != "" and str(R.get("rel", "")) == "" { return R }
     }
     return Null
 }
@@ -465,6 +363,7 @@ funct AcharNotFoundGlobal(Object Rotas) {
 funct LayoutsDa(Object Rotas, Object Rota) {
     list Segs = Rota["segs"];
     list Cadeia = [];
+    list CadeiaArquivos = [];
     for each R in Rotas {
         if R["layout"] == "" { continue }
         list Sr = R["segs"];
@@ -477,6 +376,8 @@ funct LayoutsDa(Object Rotas, Object Rota) {
         }
         if Ok == False { continue }
         if len(Sr) == len(Segs) and R["layout"] != Rota["layout"] { continue }
+        if Tem(CadeiaArquivos, R["layout"]) == True { continue }
+        CadeiaArquivos.append(R["layout"])
         Cadeia.append({"prof": len(Sr), "arquivo": R["layout"]})
     }
     int I = 1;

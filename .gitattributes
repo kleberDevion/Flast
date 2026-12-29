@@ -6,8 +6,7 @@
 *.fhx linguist-detectable=true
 
 # Arquivos gerados do build nao contam como linguagem
-flast.carregadores.pr linguist-generated=true
-examples/basic/flast.gerado/** linguist-generated=true
+.gerado/** linguist-generated=true
 
 # Extensao VS Code: o JS e apenas o cliente do editor (minimo)
 *.js linguist-detectable=false

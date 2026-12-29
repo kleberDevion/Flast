@@ -70,6 +70,68 @@ function run(cmd, args, input) {
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "flast-lsp-"));
 
+// Espelho temporario do projeto: transpila cada .fhx para .pr no mesmo
+// caminho relativo, dentro de TMP.  Os imports relativos continuam
+// resolvendo (qualquer nome de pasta/arquivo), e o --check encontra os
+// modulos importados como .pr.  Nada e escrito dentro do projeto.
+let _espelhoRaiz = null;
+let _espelhoFeito = new Set();
+function raizDoProjeto(p) {
+  if (raizProjeto) return path.resolve(raizProjeto);
+  let d = path.resolve(p);
+  try {
+    if (fs.statSync(d).isFile()) d = path.dirname(d);
+  } catch (e) {
+    d = path.dirname(d);
+  }
+  return d;
+}
+function espelharProjeto(p, forcar) {
+  const raiz = raizDoProjeto(p);
+  if (!raiz || !fs.existsSync(raiz)) return null;
+  const dest = path.join(TMP, "espelho-" + Buffer.from(raiz).toString("hex").slice(0, 16));
+  const marca = path.join(dest, ".pronto");
+  if (!forcar && _espelhoRaiz === dest && fs.existsSync(marca)) return dest;
+  const lib = libDir();
+  if (!lib) return null;
+  const transpilarArq = (arq) => {
+    const rel = path.relative(raiz, arq);
+    const out = path.join(dest, rel).replace(/\.fhx$/i, ".pr");
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    const r = run(jingaBin(), [path.join(lib, "flast-jsx.pr"), arq]);
+    let s = r.stdout || "";
+    s = s.replace(/\.fhx' import/g, ".pr' import").replace(/\.fhx" import/g, '.pr" import');
+    s = s.replace(/^@@JSX_IMPORT@@\n?/m, "");
+    const usados = [
+      "_JsxTag", "_JsxComp", "_JsxFrag", "_JsxSpread",
+      "ParaCada", "Se", "Cond", "Filhos", "ListaFiltro",
+    ].filter((n) => s.includes(n + "(") || s.includes(n + " ("));
+    if (usados.length) s = "from 'Flast.jsx' import " + usados.join(", ") + "\n" + s;
+    fs.writeFileSync(out, s, "utf8");
+  };
+  const andar = (dir) => {
+    let itens = [];
+    try { itens = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
+    for (const it of itens) {
+      if (it.isSymbolicLink()) continue;
+      const p2 = path.join(dir, it.name);
+      if (it.isDirectory()) andar(p2);
+      else if (/\.fhx$/i.test(it.name)) {
+        try { transpilarArq(p2); } catch (e) { /* */ }
+      } else if (/\.pr$/i.test(it.name)) {
+        const rel = path.relative(raiz, p2);
+        const out = path.join(dest, rel);
+        fs.mkdirSync(path.dirname(out), { recursive: true });
+        try { fs.copyFileSync(p2, out); } catch (e) { /* */ }
+      }
+    }
+  };
+  andar(raiz);
+  try { fs.writeFileSync(marca, String(Date.now()), "utf8"); } catch (e) { /* */ }
+  _espelhoRaiz = dest;
+  return dest;
+}
+
 function transpilar(uri, texto) {
   const lib = libDir();
   if (!lib)
@@ -78,20 +140,70 @@ function transpilar(uri, texto) {
       erro: "flast-jsx.pr nao encontrado (defina FLAST_HOME)",
     };
   const base = path.basename(uri).replace(/^file:\/\//, "") || "doc.fhx";
-  const tmp = path.join(TMP, base.replace(/[^\w.\-]/g, "_") + ".fhx");
+  // Nada e escrito dentro do projeto.  O .fhx editado vai para o espelho
+  // temporario no mesmo caminho relativo a raiz; imports relativos resolvem
+  // e o projeto nao ve arquivo extra.
+  const arqReal = uriParaPath(uri);
+  const espelho = espelharProjeto(arqReal, false);
+  const baseFhx = base.replace(/[^\w.\-]/g, "_").replace(/\.(pr|fhx)$/i, "") + ".fhx";
+  const raiz = raizDoProjeto(arqReal);
+  let tmp;
+  let rel = path.relative(raiz, arqReal);
+  if (espelho && rel && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+    tmp = path.join(espelho, rel);
+    if (/\.pr$/i.test(tmp)) tmp = tmp.replace(/\.pr$/i, ".fhx");
+  } else {
+    tmp = path.join(TMP, baseFhx);
+  }
+  fs.mkdirSync(path.dirname(tmp), { recursive: true });
   fs.writeFileSync(tmp, texto, "utf8");
   const r = run(jingaBin(), [path.join(lib, "flast-jsx.pr"), tmp]);
   let saida = r.stdout || "";
-  // primeira linha e um marcador @@JSX_IMPORT@@ (o build o transforma em
-  // import; aqui ele nao passa no parser do motor).
-  saida = saida.replace(/^@@JSX_IMPORT@@\n?/m, "");
-  if (r.status !== 0 && saida.trim() === "") {
-    return {
-      ok: false,
-      erro: (r.stderr || r.stdout || "falha ao transpilar").trim(),
-    };
+  // erro de transpilacao: o transpilador escreve `erro: JSX em <arq> pos
+  // <n>: <msg>` no stdout (ou stderr) e sai com codigo != 0.  Sem isto o LSP
+  // analisa o texto de erro como .pr e cospe diagnosticos absurdos
+  // ('5K3yeM' nao e numero nem nome...) em vez do erro real.
+  if (r.status !== 0) {
+    const bruto = (saida + "\n" + (r.stderr || "")).trim();
+    const linhasErro = bruto.split("\n").filter((l) => /erro:/i.test(l));
+    let erro = linhasErro[0] || bruto || "falha ao transpilar";
+    erro = erro.trim();
+    let linhaErr = 0;
+    const mpos = /\bpos\s+(\d+)/.exec(erro);
+    if (mpos) {
+      const pos = parseInt(mpos[1], 10);
+      linhaErr = (texto.slice(0, pos).match(/\n/g) || []).length;
+    }
+    // limpa o caminho absoluto do tmp (o usuario ve o arquivo dele)
+    erro = erro.replace(/ em \S+ pos \d+:/, ":").replace(/^erro:\s*/i, "");
+    return { ok: false, erro, linha: linhaErr };
   }
-  return { ok: true, pr: saida, arquivo: tmp };
+  // igual ao build (ComImportJsx): imports relativos do app apontam para
+  // .fhx no fonte, mas no gerado sao .pr.  Sem isso o --check tenta
+  // analisar o .fhx importado como .pr e acusa "expressao invalida".
+  saida = saida.replace(/\.fhx' import/g, ".pr' import");
+  saida = saida.replace(/\.fhx" import/g, '.pr" import');
+  // o transpilador emite o marcador @@JSX_IMPORT@@; o build troca por
+  // `from 'Flast.jsx' import ...`.  Aqui fazemos o mesmo, senao o
+  // `jinga --check` acusa `name '_JsxTag' is not defined` em todo .fhx.
+  const q = /^@@JSX_IMPORT@@\n?/m;
+  if (q.test(saida)) {
+    saida = saida.replace(q, "");
+    const usados = [
+      "_JsxTag", "_JsxComp", "_JsxFrag", "_JsxSpread",
+      "ParaCada", "Se", "Cond", "Filhos", "ListaFiltro",
+    ].filter((n) => saida.includes(n + "(") || saida.includes(n + " ("));
+    if (usados.length) saida = "from 'Flast.jsx' import " + usados.join(", ") + "\n" + saida;
+  }
+  // o .pr gerado vai para o espelho, ao lado dos modulos importados
+  const saidaPr = espelho && rel && !rel.startsWith("..") && !path.isAbsolute(rel)
+    ? path.join(espelho, rel).replace(/\.(fhx|pr)$/i, ".pr")
+    : path.join(TMP, base.replace(/\.[a-z]+$/i, "") + ".pr");
+  try {
+    fs.mkdirSync(path.dirname(saidaPr), { recursive: true });
+    fs.writeFileSync(saidaPr, saida, "utf8");
+  } catch (e) { /* */ }
+  return { ok: true, pr: saida, arquivo: saidaPr };
 }
 
 function transpilarPr(uri, texto) {
@@ -102,8 +214,18 @@ function transpilarPr(uri, texto) {
 // Motor do jinga: --ast e --check sobre um .pr
 // ---------------------------------------------------------------------------
 
-function motorPr(pr, sufixo) {
-  const tmp = path.join(TMP, "doc_" + sufixo + ".pr");
+function motorPr(pr, sufixo, arquivo) {
+  // quando sabemos o arquivo real do .fhx, o .pr gerado vai para o espelho
+  // temporario no mesmo caminho relativo, para imports relativos resolverem.
+  // Nada e escrito dentro do projeto.
+  let tmp = path.join(TMP, "doc_" + sufixo + ".pr");
+  if (arquivo) {
+    const dentroDoTmp = String(arquivo).startsWith(TMP);
+    if (dentroDoTmp) {
+      try { fs.mkdirSync(path.dirname(arquivo), { recursive: true }); } catch (e) { /* */ }
+      tmp = arquivo;
+    }
+  }
   fs.writeFileSync(tmp, pr, "utf8");
   const ast = run(jingaBin(), ["--ast", tmp]);
   const chk = run(jingaBin(), ["--check", tmp]);
@@ -225,21 +347,13 @@ function uriParaPath(uri) {
 }
 
 function acharRaiz(uri) {
-  if (raizProjeto) return raizProjeto;
-  let d = path.dirname(uriParaPath(uri));
-  for (let i = 0; i < 40; i++) {
-    if (
-      fs.existsSync(path.join(d, "app")) ||
-      fs.existsSync(path.join(d, "src", "pages")) ||
-      fs.existsSync(path.join(d, "main.pr"))
-    ) {
-      return d;
-    }
-    const p = path.dirname(d);
-    if (p === d) break;
-    d = p;
+  if (raizProjeto) return path.resolve(raizProjeto);
+  const arq = uriParaPath(uri);
+  if (arq) {
+    const d = path.dirname(path.resolve(arq));
+    if (fs.existsSync(d)) return d;
   }
-  return d;
+  return process.cwd();
 }
 
 // ---------------------------------------------------------------------------
@@ -268,7 +382,7 @@ function analisarDocumento(uri, texto, langId) {
         erros: [{ mensagem: t.erro, linha: 0, col: 0 }],
       };
     } else {
-      const m = motorPr(t.pr, "fhx");
+      const m = motorPr(t.pr, "fhx", t.arquivo);
       r = {
         ok: true,
         pr: t.pr,
@@ -281,7 +395,7 @@ function analisarDocumento(uri, texto, langId) {
       }
     }
   } else {
-    const m = motorPr(texto, "pr");
+    const m = motorPr(texto, "pr", uriParaPath(uri));
     r = {
       ok: true,
       pr: texto,
@@ -504,20 +618,15 @@ function completions(uri, pos) {
   if (a && Array.isArray(a.imports)) {
     for (const imp of a.imports) {
       const mod = imp.modulo || "";
-      const ehTag =
-        /Flast\.tags|\.fhx|components?\//i.test(mod) ||
-        /tags/i.test(mod) ||
-        /\/index\.fhx$/i.test(mod);
       for (const nm of imp.nomes || []) {
         if (!nm || !nm.nome) continue;
         add(
           nm.nome,
-          ehTag ? 7 : 3,
-          "importado de " + (mod || imp.linha ? mod : ""),
+          3,
+          "importado de " + mod,
           mod ? "```jinga\n" + nm.nome + "\n```\n\n`" + mod + "`" : undefined,
         );
       }
-      // import default
     }
   }
   // simbolos (functs) do documento e do projeto
@@ -591,42 +700,37 @@ function completions(uri, pos) {
 function componentesDoProjeto(raiz) {
   const out = [];
   if (!raiz || !fs.existsSync(raiz)) return out;
-  const dirs = [
-    path.join(raiz, "src", "components"),
-    path.join(raiz, "components"),
-    path.join(raiz, "app"),
-  ];
-  for (const d of dirs) {
-    if (!fs.existsSync(d)) continue;
-    (function walk(dir) {
-      let ents = [];
-      try {
-        ents = fs.readdirSync(dir, { withFileTypes: true });
-      } catch (e) {
-        return;
+  const vistos = new Map();
+  (function walk(dir) {
+    let ents = [];
+    try {
+      ents = fs.readdirSync(dir, { withFileTypes: true });
+    } catch (e) {
+      return;
+    }
+    for (const ent of ents) {
+      if (ent.isSymbolicLink()) continue;
+      const p = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        walk(p);
+        continue;
       }
-      for (const ent of ents) {
-        const p = path.join(dir, ent.name);
-        if (ent.isDirectory()) {
-          if (ent.name !== "node_modules" && ent.name !== ".git") walk(p);
-          continue;
-        }
-        if (/\.fhx$|\.pr$/.test(ent.name)) {
-          try {
-            const s = fs.readFileSync(p, "utf8");
-            const r = /(?:^|\n)\s*funct\s+([A-Z][\w.]*)\s*\(/.exec(s);
-            if (r) out.push({ nome: r[1], arquivo: p });
-            // tambem: export const X = ...
-            const re2 = /export\s+const\s+([A-Z][\w]*)/g;
-            let m;
-            while ((m = re2.exec(s))) out.push({ nome: m[1], arquivo: p });
-          } catch (e) {
-            /* */
+      if (!/\.(fhx|pr)$/i.test(ent.name)) continue;
+      try {
+        const s = fs.readFileSync(p, "utf8");
+        const re = /(?:^|\n)\s*(?:private\s+)?funct\s+([A-Za-z_$][\w$]*)\s*\(/g;
+        let m;
+        while ((m = re.exec(s))) {
+          if (!vistos.has(m[1])) {
+            vistos.set(m[1], p);
+            out.push({ nome: m[1], arquivo: p });
           }
         }
+      } catch (e) {
+        /* */
       }
-    })(d);
-  }
+    }
+  })(raiz);
   return out;
 }
 
@@ -751,21 +855,35 @@ function symbols(uri) {
   const a = analisarDocumento(uri, doc.texto, doc.langId);
   const out = [];
   if (!a) return out;
+  const linhas = doc.texto.split("\n");
+  const fimDoc = Math.max(0, linhas.length - 1);
   for (const s of a.simbolos || []) {
     const loc = linhaNoOriginal(doc.texto, s.nome);
-    const lin = loc ? loc.line : Math.max(0, s.linha - 1);
-    const col = loc ? loc.character : Math.max(0, s.col - 1);
+    const lin = Math.max(0, Math.min(loc ? loc.line : s.linha - 1, fimDoc));
+    // o range vai da linha do simbolo ate o fim dele (linhaFim), sem never
+    // passar do fim do documento.
+    const ini = lin;
+    const fim = Math.max(ini, Math.min((s.linhaFim || s.linha) - 1, fimDoc));
+    const linhaTxt = linhas[ini] || "";
+    // o selectionRange precisa estar DENTRO do range: se a heuristica
+    // (linhaNoOriginal) colocou a coluna fora da linha do simbolo, usa a
+    // posicao do nome na propria linha do range.
+    let col = Math.max(0, Math.min(loc ? loc.character : s.col - 1, linhaTxt.length));
+    if (loc && loc.line !== ini) col = Math.max(0, linhaTxt.indexOf(s.nome));
+    if (col < 0) col = 0;
+    let colFim = Math.min(col + s.nome.length, linhaTxt.length);
+    if (colFim <= col) colFim = Math.min(col + 1, Math.max(linhaTxt.length, col + 1));
     out.push({
       name: s.nome,
       kind: 12, // Function
       detail: s.params,
       range: {
-        start: { line: lin, character: 0 },
-        end: { line: Math.max(lin, (s.linhaFim || s.linha) - 1), character: 0 },
+        start: { line: ini, character: 0 },
+        end: { line: fim, character: 0 },
       },
       selectionRange: {
-        start: { line: lin, character: col },
-        end: { line: lin, character: col + s.nome.length },
+        start: { line: ini, character: col },
+        end: { line: ini, character: colFim },
       },
     });
   }
@@ -786,6 +904,10 @@ function tratar(msg) {
     case "initialize":
       if (params.rootUri) raizProjeto = uriParaPath(params.rootUri);
       else if (params.rootPath) raizProjeto = String(params.rootPath);
+      else if (Array.isArray(params.workspaceFolders) && params.workspaceFolders.length) {
+        const wf = params.workspaceFolders[0];
+        if (wf && wf.uri) raizProjeto = uriParaPath(wf.uri);
+      }
       resposta(id, {
         capabilities: {
           textDocumentSync: 1,

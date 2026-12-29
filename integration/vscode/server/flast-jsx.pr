@@ -23,6 +23,7 @@ import os
 import sys
 import regex
 from './flast-config' import Ler as LerConfig, Pegar as CfgPegar
+from './flast-analise' import AnalisarFuncoes, NomeEntrada
 
 # ---------------------------------------------------------------------------
 # Sintaxe / utilidades de texto
@@ -357,54 +358,7 @@ funct LeEstados(str Src) {
     return Est
 }
 
-# Corpo de um `funct nome(params) { ... }` a partir da posicao de "funct ".
-funct LerCorpoFunct(str S, int Pos) {
-    int N = len(S);
-    int J = Pos + 6;
-    while J < N and S[J] == " " { J = J + 1 }
-    str Nome = LeNome(S, J);
-    if Nome == "" { return Null }
-    # opcional: tipos/retorno entre nome e ( -- pula ate (
-    while J < N and S[J] != "(" { J = J + 1 }
-    if J >= N { return Null }
-    int Dep = 1;
-    J = J + 1;
-    int IniP = J;
-    while J < N and Dep > 0 {
-        if S[J] == "(" { Dep = Dep + 1 }
-        elif S[J] == ")" { Dep = Dep - 1 }
-        J = J + 1
-    }
-    str Params = S[IniP:J - 1].strip();
-    while J < N and S[J] != "{" {
-        if S[J] == "\n" and J > 0 { }
-        J = J + 1
-    }
-    if J >= N { return Null }
-    int Abre = J;
-    Dep = 1;
-    J = J + 1;
-    int IniC = J;
-    while J < N and Dep > 0 {
-        str C = S[J];
-        if C == "\"" or C == "'" {
-            str Q = C;
-            J = J + 1;
-            while J < N and S[J] != Q {
-                if S[J] == "\\" { J = J + 1 }
-                J = J + 1
-            }
-        }
-        elif C == "{" { Dep = Dep + 1 }
-        elif C == "}" { Dep = Dep - 1 }
-        J = J + 1
-    }
-    if Dep != 0 { return Null }
-    str Corpo = S[IniC:J - 1];
-    return [Nome, Params, Corpo, Pos, IniC, J - 1]
-}
-
-# Handlers: funcoes de topo (nao indentadas) cujo corpo referencia algum
+# Handlers: funcoes de topo cujo corpo referencia algum
 # estado/hook (nome ou setter) ou navegacao.  Nao existe lista fixa de nomes.
 funct LeHandlers(str Src, list Est) {
     list Out = [];
@@ -413,37 +367,17 @@ funct LeHandlers(str Src, list Est) {
         Fontes.append(str(E[0]));
         Fontes.append(str(E[1]))
     }
-    str Resto = Src;
-    int Base = 0;
-    while True {
-        int I = Resto.find("funct ");
-        if I < 0 { break }
-        int Abs = Base + I;
-        int LinhaIni = Src.rfind("\n", 0, Abs);
-        str Antes = Src[LinhaIni + 1:Abs];
-        if Antes.strip() != "" {
-            # indentado: nao e handler de topo
-            Base = Abs + 6;
-            Resto = Src[Base:];
-            continue
-        }
-        list F = LerCorpoFunct(Src, Abs);
-        if F == Null {
-            Base = Abs + 6;
-            Resto = Src[Base:];
-            continue
-        }
-        str Nome = F[0];
-        str Corpo = F[2];
+    str Entrada = NomeEntrada(Src);
+    for each F in AnalisarFuncoes(Src) {
+        str Nome = str(F["nome"]);
+        str Corpo = str(F["corpo"]);
         bool PareceCliente = False;
         for each S in Fontes {
             if Corpo.find(S) >= 0 { PareceCliente = True; break }
         }
-        if PareceCliente == True and Nome != "Render" {
-            Out.append([Nome, F[1], Corpo, Abs, F[4], F[5]])
+        if PareceCliente == True and Nome != Entrada {
+            Out.append([Nome, str(F["params"]), Corpo, int(F["pos"]), int(F["ini"]), int(F["fim"])])
         }
-        Base = F[5] + 1;
-        Resto = Src[Base:]
     }
     return Out
 }
@@ -541,7 +475,7 @@ funct LerHandlerEvento(str Valor) {
 # O .fhx escreve expressoes no estilo React: `cond ? a : b`, `lista.map(...)`,
 # `x.length`, arrow `e => ...`, `===`/`!==`, `!x`.  A linguagem Jinga nao tem
 # essas formas, entao o transpilador as reduz para construcoes equivalentes.
-# O fazer e generico (nenhum nome de app/campo/rota entra aqui).
+# O fazer e generico (nenhum nome de aplicacao/campo/rota entra aqui).
 
 # Quebra S em argumentos separados por virgula no nivel 0 (strings contam).
 funct _DividirTopo(str S, str Sep) {
@@ -646,6 +580,8 @@ funct _TraduzLado(str E) {
 funct _TraduzExprJs(str E) {
     str T = E.strip();
     if T == "" { return T }
+    # arrow no topo: `() => expr` / `x => expr` virа lambda Jinga
+    if _AcharTopo(T, "=>") >= 0 { return _TraduzLado(T) }
     # ternario primeiro (menor precedencia)
     int Q = _AcharTopo(T, "?");
     if Q >= 0 { return _Ternario(T) }
@@ -755,10 +691,105 @@ funct CodigoFilhos(ListaKids, Est, EstEscopo = []) {
     for each K in ListaKids {
         str Tipo = K[0];
         if Tipo == "text" { Itens.append("\"" + EscCodigo(K[1]) + "\"") }
-        elif Tipo == "expr" { Itens.append(TranspilarExpr(K[1])) }
+        elif Tipo == "expr" {
+            # Se(cond, <jsx>, ""|Null) com cond de estado: o cliente nao tem
+            # como atualizar no cliente um Se que o SSR ja resolveu — o elemento do
+            # ramo verdadeiro sai com data-fl-show="<cond>".
+            str SeShow = _SeCondShow(K[1].strip(), Est, EstEscopo);
+            if SeShow != "" {
+                Itens.append(_SeComShow(K[1].strip(), SeShow, Est, EstEscopo));
+                continue
+            }
+            Itens.append(TranspilarExpr(K[1]))
+        }
         elif Tipo == "el" or Tipo == "frag" { Itens.append(CodigoElemento(K, Est, EstEscopo)) }
     }
     return "[" + ", ".join(Itens) + "]"
+}
+
+# Se(cond, <jsx>, ""|Null) em que cond cita estado: devolve cond; senao "".
+funct _SeCondShow(str Expr, list Est, EstEscopo = []) {
+    if Expr.startswith("Se(") == False { return "" }
+    int N = len(Expr);
+    int Abre = 3;
+    int Dep = 1;
+    int J = Abre;
+    while J < N and Dep > 0 {
+        str C = Expr[J];
+        if C == "\"" or C == "'" {
+            str Q = C;
+            J = J + 1;
+            while J < N and Expr[J] != Q {
+                if Expr[J] == "\\" { J = J + 1 }
+                J = J + 1
+            }
+        }
+        elif C == "(" or C == "[" or C == "{" { Dep = Dep + 1 }
+        elif C == ")" or C == "]" or C == "}" { Dep = Dep - 1 }
+        J = J + 1
+    }
+    if Dep != 0 { return "" }
+    list Partes = _DividirArgs(Expr[Abre:J - 1]);
+    if len(Partes) != 3 { return "" }
+    str Cond = Partes[0].strip();
+    str Sim = Partes[1].strip();
+    str Nao = Partes[2].strip();
+    if Nao != "\"\"" and Nao != "''" and Nao != "Null" and Nao != "null" { return "" }
+    if Sim.startswith("<") == False { return "" }
+    if UsaEstado(Cond, Est, EstEscopo) == False { return "" }
+    return Cond
+}
+
+# Transpila o ramo verdadeiro de Se(cond, <jsx>, "") injetando data-fl-show.
+# Componente vira filho de um div marcado (componente nao recebe atributo
+# vindo do pai sem mudar o componente); tag recebe o atributo no dict.
+funct _SeComShow(str Expr, str Cond, list Est, EstEscopo = []) {
+    list Partes = _DividirArgs(Expr[3:len(Expr) - 1]);
+    str Sim = Partes[1].strip();
+    list R = Transpilar(Sim, "");
+    str Cod = R[0].replace("@@JSX_IMPORT@@\n", "").strip();
+    if Cod.startswith("_JsxComp(") {
+        return "_JsxTag(\"div\", {\"data-fl-show\": \"" + EscCodigo(Cond) + "\"}, [" + Cod + "])"
+    }
+    return _InjetaAtributo(Cod, "data-fl-show", Cond)
+}
+
+# Injeta `"Nome": "Valor"` no dict de props (1o {...} depois do nome da tag).
+funct _InjetaAtributo(str Cod, str Nome, str Valor) {
+    str T = Cod.strip();
+    int P1 = T.find("(");
+    if P1 < 0 { return Cod }
+    int P2 = T.find("{", P1);
+    if P2 < 0 { return Cod }
+    int Fecha = _FechaChave(T, P2);
+    if Fecha < 0 { return Cod }
+    str Injet = "\"" + Nome + "\": \"" + EscCodigo(Valor) + "\"";
+    str Dentro = T[P2 + 1:Fecha].strip();
+    if Dentro == "" { return T[0:P2 + 1] + " " + Injet + " " + T[Fecha:] }
+    return T[0:P2 + 1] + T[P2 + 1:Fecha].rstrip() + ", " + Injet + T[Fecha:]
+}
+
+# Posicao da } que fecha a { em Pos (strings contam).
+funct _FechaChave(str S, int Pos) {
+    int N = len(S);
+    int I = Pos + 1;
+    int Dep = 1;
+    while I < N and Dep > 0 {
+        str C = S[I];
+        if C == "\"" or C == "'" {
+            str Q = C;
+            I = I + 1;
+            while I < N and S[I] != Q {
+                if S[I] == "\\" { I = I + 1 }
+                I = I + 1
+            }
+        }
+        elif C == "{" { Dep = Dep + 1 }
+        elif C == "}" { Dep = Dep - 1 }
+        I = I + 1
+    }
+    if Dep != 0 { return -1 }
+    return I - 1
 }
 
 # Props do elemento: gera o dict Jinga {chave: valor}.
@@ -770,9 +801,10 @@ funct CodigoFilhos(ListaKids, Est, EstEscopo = []) {
 #   "data-fl-on" nao): o handler vai para o motor do cliente.
 #   formato: "on:click|acao|<params csv>" — sem tabela de eventos.
 # - strings/booleans/expressoes normais -> como estao
-funct CodigoProps(ListaAttrs, list Est, EstEscopo = []) {
+funct CodigoProps(ListaAttrs, list Est, EstEscopo = [], EhComp = False) {
     list Normais = [];
     list Spreads = [];
+    list Ligados = [];
     for each A in ListaAttrs {
         str Nome = A[0];
         str Tipo = A[1];
@@ -782,11 +814,27 @@ funct CodigoProps(ListaAttrs, list Est, EstEscopo = []) {
         if NomeAttr == "className" { NomeAttr = "class" }
         if NomeAttr == "htmlFor" { NomeAttr = "for" }
         bool EhEvento = (props_eh_evento(Nome) and Tipo == "expr");
+        if EhEvento and EhComp == True {
+            # prop-funcao de componente: carrega so a acao do cliente
+            # ("acao|params"), sem evento — o componente usa o evento do
+            # proprio atributo (onClick -> click) e repassa ao DOM.
+            str Cmd = _AcaoDeProp(Valor, Est, EstEscopo);
+            Normais.append("\"" + NomeAttr + "\": \"" + EscCodigo(Cmd) + "\"");
+            continue
+        }
         if EhEvento {
+            str Ev = Nome[2:].lower();
+            str AcaoProp = _PropDeEvento(Valor);
+            if AcaoProp != "" {
+                # o evento vem da prop recebida pelo componente (o pai passou
+                # so a acao, "acao|params"): o componente usa o evento do
+                # proprio atributo e repassa a acao no data-fl-on.
+                Normais.append("\"data-fl-on\": \"" + EscCodigo(Ev) + "|\" + str(Props.get(\"" + EscCodigo(AcaoProp) + "\", \"\"))");
+                continue
+            }
             list H = LerHandlerEvento(TranspilarExpr(Valor));
             str Acao = H[0];
             list Params = H[1];
-            str Ev = Nome[2:].lower();
             str ParamsCsv = ",".join(Params);
             str Cmd = Ev + "|" + Acao + "|" + ParamsCsv;
             Normais.append("\"data-fl-on\": \"" + EscCodigo(Cmd) + "\"");
@@ -794,7 +842,8 @@ funct CodigoProps(ListaAttrs, list Est, EstEscopo = []) {
         }
         if Tipo == "expr" and UsaEstado(Valor, Est, EstEscopo) {
             str Chave = ChaveLigacao(NomeAttr);
-            Normais.append("\"data-fl-" + Chave + "\": \"" + EscCodigo(Valor.strip()) + "\"");
+            Normais.append("\"data-fl-" + Chave + "\": \"" + EscCodigo(_TradExprCliente(Valor.strip(), Est, EstEscopo)) + "\"");
+            Ligados.append(Chave);
             if len(EstEscopo) > 0 {
                 str Var = EstEscopo[0];
                 Normais.append("\"data-fl-var\": \"" + EscCodigo(Var) + "\"")
@@ -805,9 +854,129 @@ funct CodigoProps(ListaAttrs, list Est, EstEscopo = []) {
         elif Tipo == "expr" { Normais.append("\"" + NomeAttr + "\": " + TranspilarExpr(Valor)) }
         else { Normais.append("\"" + NomeAttr + "\": True") }
     }
+    if len(Ligados) > 0 {
+        Normais.append("\"data-fl-attr\": \"" + EscCodigo(",".join(Ligados)) + "\"")
+    }
     str Code = "{" + ", ".join(Normais) + "}";
     for each Sp in Spreads { Code = "_JsxSpread(" + Code + ", " + Sp + ")" }
     return Code
+}
+
+# Converte uma expressao Jinga do usuario para JS puro (avaliada no navegador
+# por new Function).  Traduz Se(...) -> ternario, True/False/Null -> true/
+# false/null, and/or/not -> &&/||/!, ==/!= -> ===/!==.
+funct _TradExprCliente(str E, list Est, EstEscopo = []) {
+    str S = E.strip();
+    # Se(cond, a, b) -> (cond ? a : b)  (chamadas aninhadas: repete)
+    int P = S.find("Se(");
+    while P >= 0 {
+        int N = len(S);
+        int Abre = P + 3;
+        int Dep = 1;
+        int J = Abre;
+        while J < N and Dep > 0 {
+            str C = S[J];
+            if C == "\"" or C == "'" {
+                str Q = C;
+                J = J + 1;
+                while J < N and S[J] != Q {
+                    if S[J] == "\\" { J = J + 1 }
+                    J = J + 1
+                }
+            }
+            elif C == "(" { Dep = Dep + 1 }
+            elif C == ")" { Dep = Dep - 1 }
+            J = J + 1
+        }
+        int Fecha = J - 1;
+        str Args = S[Abre:Fecha];
+        list Partes = _DividirArgs(Args);
+        if len(Partes) < 2 {
+            P = P + 3;
+            continue
+        }
+        str Cond = Partes[0].strip();
+        str Sim = Partes[1].strip();
+        str Nao = "";
+        if len(Partes) >= 3 { Nao = Partes[2].strip() }
+        str Tern = "(" + Cond + " ? " + Sim + " : " + (Nao if Nao != "" else "null") + ")";
+        S = S[0:P] + Tern + S[Fecha + 1:];
+        P = S.find("Se(");
+    }
+    S = _TrocaJingaJs(S);
+    return S
+}
+
+# Divide argumentos por virgula respeitando parenteses e strings.
+funct _DividirArgs(str S) {
+    list Out = [];
+    int N = len(S);
+    int I = 0;
+    int Inicio = 0;
+    int Dep = 0;
+    while I < N {
+        str C = S[I];
+        if C == "\"" or C == "'" {
+            str Q = C;
+            I = I + 1;
+            while I < N and S[I] != Q {
+                if S[I] == "\\" { I = I + 1 }
+                I = I + 1
+            }
+        }
+        elif C == "(" or C == "[" or C == "{" { Dep = Dep + 1 }
+        elif C == ")" or C == "]" or C == "}" { Dep = Dep - 1 }
+        elif C == "," and Dep == 0 {
+            Out.append(S[Inicio:I]);
+            Inicio = I + 1
+        }
+        I = I + 1
+    }
+    if Inicio <= N { Out.append(S[Inicio:N]) }
+    return Out
+}
+
+# Troca literais/operadores Jinga por JS fora de strings: True/False/Null,
+# and/or/not, ==/!=.
+funct _TrocaJingaJs(str S) {
+    str Out = "";
+    int N = len(S);
+    int I = 0;
+    while I < N {
+        str C = S[I];
+        if C == "\"" or C == "'" {
+            str Q = C;
+            int J = I + 1;
+            while J < N and S[J] != Q {
+                if S[J] == "\\" { J = J + 1 }
+                J = J + 1
+            }
+            if J < N { J = J + 1 }
+            Out = Out + S[I:J];
+            I = J;
+            continue
+        }
+        if (C >= "a" and C <= "z") or (C >= "A" and C <= "Z") or C == "_" {
+            int J = I;
+            while J < N and ((S[J] >= "a" and S[J] <= "z") or (S[J] >= "A" and S[J] <= "Z") or (S[J] >= "0" and S[J] <= "9") or S[J] == "_") { J = J + 1 }
+            str Id = S[I:J];
+            if Id == "True" { Id = "true" }
+            elif Id == "False" { Id = "false" }
+            elif Id == "Null" { Id = "null" }
+            elif Id == "and" { Id = "&&" }
+            elif Id == "or" { Id = "||" }
+            elif Id == "not" { Id = "!" }
+            Out = Out + Id;
+            I = J;
+            continue
+        }
+        if C == "!" and (I + 1 >= N or S[I + 1] != "=") { Out = Out + "!"; I = I + 1; continue }
+        if C == "=" and I + 1 < N and S[I + 1] == "=" and (I + 2 >= N or S[I + 2] != "=") { Out = Out + "==="; I = I + 2; continue }
+        if C == "!" and I + 1 < N and S[I + 1] == "=" and (I + 2 >= N or S[I + 2] != "=") { Out = Out + "!=="; I = I + 2; continue }
+        Out = Out + C;
+        I = I + 1
+    }
+    return Out
 }
 
 funct props_eh_evento(Nome) {
@@ -817,6 +986,118 @@ funct props_eh_evento(Nome) {
     str C = Nome[2];
     if C != C.lower() { return True }
     return False
+}
+
+# Acao de uma prop-funcao de componente: "acao|params" (sem evento — o
+# componente usa o evento do proprio atributo, ex. onClick -> click).
+funct _AcaoDeProp(str Valor, list Est, EstEscopo = []) {
+    str V = Valor.strip();
+    int Flecha = _AcharTopo(V, "=>");
+    if Flecha >= 0 {
+        str Cab = V[0:Flecha].strip();
+        str Corpo = V[Flecha + 2:].strip();
+        list Params = [];
+        if Cab != "" {
+            if Cab.startswith("(") and Cab.endswith(")") { Cab = Cab[1:len(Cab) - 1] }
+            for each P in _DividirTopo(Cab, ",") {
+                list Esp = P.split(" ");
+                str NomeP = Esp[len(Esp) - 1].strip();
+                if NomeP != "" { Params.append(NomeP) }
+            }
+        }
+        if Corpo.startswith("{") and Corpo.endswith("}") {
+            str C2 = Corpo[1:len(Corpo) - 1].strip();
+            if C2.startswith("return ") { C2 = C2[7:].strip() }
+            if C2.endswith(";") { C2 = C2[0:len(C2) - 1] }
+            Corpo = C2
+        }
+        return _AcaoJs(Corpo) + "|" + ",".join(Params)
+    }
+    return _AcaoJs(V) + "|"
+}
+
+# Devolve o nome da prop se o valor do evento for Props.get("onX") ou Props.onX.
+funct _PropDeEvento(str Valor) {
+    str V = Valor.strip();
+    str L = V.lower();
+    if L.startswith("props.get(") {
+        int Abre = V.find("(");
+        int Fecha = V.find(")", Abre);
+        if Abre < 0 or Fecha < 0 { return "" }
+        str Arg = V[Abre + 1:Fecha].strip();
+        if Arg.startswith("\"") and Arg.endswith("\"") { Arg = Arg[1:len(Arg) - 1] }
+        if Arg.startswith("'") and Arg.endswith("'") { Arg = Arg[1:len(Arg) - 1] }
+        return Arg.strip()
+    }
+    if L.startswith("props.") { return V[6:].strip() }
+    return ""
+}
+
+# A acao do cliente e JS: converte literais/operadores Jinga (True/False/Null,
+# and/or/not, Se) para a forma que o navegador avalia.
+funct _AcaoJs(str E) {
+    str S = E.strip();
+    int P = S.find("Se(");
+    while P >= 0 {
+        int N = len(S);
+        int Abre = P + 3;
+        int Dep = 1;
+        int J = Abre;
+        while J < N and Dep > 0 {
+            str C = S[J];
+            if C == "\"" or C == "'" {
+                str Q = C;
+                J = J + 1;
+                while J < N and S[J] != Q {
+                    if S[J] == "\\" { J = J + 1 }
+                    J = J + 1
+                }
+            }
+            elif C == "(" { Dep = Dep + 1 }
+            elif C == ")" { Dep = Dep - 1 }
+            J = J + 1
+        }
+        list Partes = _DividirTopo(S[Abre:J - 1], ",");
+        if len(Partes) < 2 { P = P + 3; continue }
+        str Tern = "(" + Partes[0].strip() + " ? " + Partes[1].strip() + " : " + (Partes[2].strip() if len(Partes) >= 3 and Partes[2].strip() != "" else "null") + ")";
+        S = S[0:P] + Tern + S[J:];
+        P = S.find("Se(")
+    }
+    str Out = "";
+    int N = len(S);
+    int I = 0;
+    while I < N {
+        str C = S[I];
+        if C == "\"" or C == "'" {
+            str Q = C;
+            int J = I + 1;
+            while J < N and S[J] != Q {
+                if S[J] == "\\" { J = J + 1 }
+                J = J + 1
+            }
+            if J < N { J = J + 1 }
+            Out = Out + S[I:J];
+            I = J;
+            continue
+        }
+        if (C >= "a" and C <= "z") or (C >= "A" and C <= "Z") or C == "_" {
+            int J = I;
+            while J < N and ((S[J] >= "a" and S[J] <= "z") or (S[J] >= "A" and S[J] <= "Z") or (S[J] >= "0" and S[J] <= "9") or S[J] == "_") { J = J + 1 }
+            str Id = S[I:J];
+            if Id == "True" { Id = "true" }
+            elif Id == "False" { Id = "false" }
+            elif Id == "Null" { Id = "null" }
+            elif Id == "and" { Id = "&&" }
+            elif Id == "or" { Id = "||" }
+            elif Id == "not" { Id = "!" }
+            Out = Out + Id;
+            I = J;
+            continue
+        }
+        Out = Out + C;
+        I = I + 1
+    }
+    return Out
 }
 
 # Filhos que sao uma unica expressao simples de estado: vira data-fl-text
@@ -837,12 +1118,49 @@ funct CodigoElemento(Node, list Est, EstEscopo = []) {
     str Tipo = Node[0];
     if Tipo == "frag" { return "_JsxFrag(" + CodigoFilhos(Node[1], Est, EstEscopo) + ")" }
     str Nome = Node[1];
-    str Props = CodigoProps(Node[2], Est, EstEscopo);
+    str Props = CodigoProps(Node[2], Est, EstEscopo, EhComponente(Nome));
     str K = CodigoFilhos(Node[3], Est, EstEscopo);
     str Txt = _FilhoTextoExpr(Node, Est, EstEscopo);
+    if Txt == "" {
+        # filhos mistos (texto + expr com estado, ex.: "Entrar com " + Se(...)):
+        # monta a expressao JS concatenada para o cliente atualizar.
+        list KidsN = Node[3];
+        bool TemExpr = False;
+        bool TemTxt = False;
+        bool SoTexto = True;
+        list JsPartes = [];
+        for each K0 in KidsN {
+            if K0[0] == "text" {
+                TemTxt = True;
+                JsPartes.append("\"" + EscCodigo(K0[1]) + "\"")
+            }
+            elif K0[0] == "expr" {
+                str E0 = K0[1].strip();
+                if UsaEstado(E0, Est, EstEscopo) {
+                    TemExpr = True;
+                    JsPartes.append(_TradExprCliente(E0, Est, EstEscopo))
+                } else {
+                    JsPartes.append(TranspilarExpr(E0))
+                }
+            }
+            else {
+                SoTexto = False
+            }
+        }
+        if SoTexto and TemExpr and len(JsPartes) > 0 {
+            if len(JsPartes) == 1 { Txt = JsPartes[0] }
+            else { Txt = "(" + " + ".join(JsPartes) + ")" }
+            # ja esta em JS: marca para nao traduzir de novo
+            str TxtJs = Txt;
+            if Props == "{}" { Props = "{\"data-fl-text\": \"" + EscCodigo(TxtJs) + "\"}" }
+            else { Props = Props.replace("}", ", \"data-fl-text\": \"" + EscCodigo(TxtJs) + "\"}", 1) }
+            Txt = ""
+        }
+    }
     if Txt != "" {
-        if Props == "{}" { Props = "{\"data-fl-text\": \"" + EscCodigo(Txt) + "\"}" }
-        else { Props = Props.replace("}", ", \"data-fl-text\": \"" + EscCodigo(Txt) + "\"}", 1) }
+        str TxtJs = _TradExprCliente(Txt, Est, EstEscopo);
+        if Props == "{}" { Props = "{\"data-fl-text\": \"" + EscCodigo(TxtJs) + "\"}" }
+        else { Props = Props.replace("}", ", \"data-fl-text\": \"" + EscCodigo(TxtJs) + "\"}", 1) }
     }
     if EhComponente(Nome) { return "_JsxComp(" + Nome + ", " + Props + ", " + K + ")" }
     return "_JsxTag(\"" + Nome.lower() + "\", " + Props + ", " + K + ")"
@@ -873,10 +1191,35 @@ funct EhComponente(Nome) {
     int P = Nome.find(".");
     if P >= 0 { Base = Nome[0:P] }
     if Base == "" { return False }
+    # importado no arquivo: e componente, mesmo collidindo com tag HTML
+    if Base in ImportadosAtual { return True }
     str C = Base[0];
     if C.lower() == C { return False }
     if EhTagConhecida(Base) == True { return False }
     return True
+}
+
+# Nomes importados pelo arquivo: `from 'x' import A as B, C` -> [A, B, C]
+# e `import os` -> [os].  Usado para saber que <Nome> e componente e nao tag HTML.
+funct LeNomesImportados(str Src) {
+    list Out = [];
+    list Linhas = Src.split("\n");
+    for each L in Linhas {
+        str T = L.strip();
+        if T.startswith("from ") == False and T.startswith("import ") == False { continue }
+        int PosImp = T.find(" import ");
+        if PosImp < 0 { continue }
+        str Depois = T[PosImp + 8:].strip();
+        list Partes = Depois.split(",");
+        for each Pn in Partes {
+            str N = Pn.strip();
+            if N == "" { continue }
+            int A = N.find(" as ");
+            if A >= 0 { N = N[A + 4:].strip() }
+            if N != "" and N.find("(") < 0 and N.find(")") < 0 { Out.append(N) }
+        }
+    }
+    return Out
 }
 
 # ---------------------------------------------------------------------------
@@ -980,7 +1323,7 @@ funct PreProcessarCliente(str Src, list Est, list Hnds) {
                     }
                     # o estado no SSR: `nome = init` (mesmo texto que o hook)
                     str Val = S[Ini:J - 1].strip();
-                    # SSR "RENDER": inicializa o estado com INIT do hook
+                    # SSR: inicializa o estado com o valor inicial do hook
                     str Nome = Nomes[0].strip();
                     Out = Out + Nome + " = " + Val;
                     # tenta alinhar a linha: come o resto ate fim da linha
@@ -1021,6 +1364,10 @@ int TranspProfundidade = 0;
 # arrow/ParaCada precisam continuar visiveis)
 list EstAtual = [];
 list EscopoAtual = [];
+# nomes importados no arquivo (ex.: `from '../componentes/Cabecalho.fhx' import C as Topo`):
+# se um nome foi importado, `<Topo>` e um componente mesmo quando colide com
+# uma tag HTML (`header`, `title`, `head`, `main`...).
+list ImportadosAtual = [];
 
 funct Transpilar(str Src, Caminho = "") {
     bool Raiz = TranspProfundidade == 0;
@@ -1031,16 +1378,19 @@ funct Transpilar(str Src, Caminho = "") {
     dict Cliente = {"use_client": False, "estados": [], "handlers": [], "erros": []};
     if Raiz == True {
         Cliente["use_client"] = EhUseClient(Src);
+        ImportadosAtual = LeNomesImportados(Src);
         list REst = LeEstados(Src);
+        bool EstErro = False;
         if len(REst) > 0 and type(REst[0]) == "str" and REst[0] == "erro" {
-            Erros.append(REst[1])
+            Erros.append(REst[1]);
+            EstErro = True;
         } else {
             Est = REst
         }
         for each E in Est { Cliente["estados"].append(E) }
         EstAtual = Est;
         EscopoAtual = [];
-        Hnds = LeHandlers(Src, Est);
+        if EstErro == False { Hnds = LeHandlers(Src, Est) }
         for each H in Hnds {
             str CorpoJs = JsDoCorpo(H[2], Est);
             Cliente["handlers"].append([H[0], H[1], CorpoJs])
@@ -1093,6 +1443,20 @@ funct Transpilar(str Src, Caminho = "") {
             if E["erro"] == "" {
                 str Code = CodigoElemento(Node, Est, EscopoAtual);
                 if Code != "" {
+                    # `return` sozinho numa linha antes do JSX: o Jinga le como
+                    # return sem valor e o JSX fica codigo morto.  Junta os dois
+                    # na mesma linha (remove a quebra de linha do final do Out).
+                    str Pend = "".join(Out);
+                    int UltimaNl = Pend.rfind("\n");
+                    str AntesLinha = "";
+                    if UltimaNl >= 0 { AntesLinha = Pend[0:UltimaNl] }
+                    str Tail = Pend[UltimaNl + 1:];
+                    if Tail.strip() == "" and AntesLinha.rstrip().endswith("return") {
+                        if UltimaNl >= 0 {
+                            Out = [Pend[0:UltimaNl], " "]
+                            CodigoResto = ""
+                        }
+                    }
                     Out.append(Code);
                     I = E["i"];
                     Alterou = True;

@@ -2,26 +2,23 @@
 #
 # Suporte a CSS no Flast:
 #
-# 1. ARQUIVOS .css no projeto (`app/globals.css`, `app/**/*.css`) sao
-#    servidos em `/static/...` e injetados automaticamente no <head> pelo
-#    `Documento` (ver `ListarCss`).  Basta criar um `globals.css` na raiz do
-#    projeto ou um `.css` num segmento; a cascata segue a ordem de
-#    especificidade (framework/priority.pr: `CssOrdenar`).
+# 1. ARQUIVOS .css na pasta de assets configurada no projeto
+#    (`static` em `project.config.flast`, padrao `static`) sao servidos em
+#    `/static/<arquivo>.css` e injetados automaticamente no <head> pelo
+#    `Documento` quando a pagina nao define `Ctx["style"]`.
 #
-# 2. ESTILO INLINE: `CssEstilo({"color": "red", "font-size": "14px"})`
-#    devolve `color:red; font-size:14px` para usar em `style="..."`.
-#    (Aceita dict -> vira declarações; `CssInline(dict)` = idem)
+# 2. ESTILO INLINE: `Estilo({"color": "red", "font-size": "14px"})`
+#    devolve `color:red;font-size:14px;`; `StyleAttr(dict)` devolve o
+#    atributo ` style="..."` completo (com escape).
 #
-# 3. REGRAS PROGRAMATICAS: `CssRegra(".botao", "color:red")` -> string
-#    `.botao { color:red }`; `CssSheet(lista_de_regras)` junta ordenado
-#    pela cascata (specificity da prioridade de seletor).
+# 3. REGRAS PROGRAMATICAS: `Regra(".botao", "color:red")` devolve um dict
+#    de regra; `Sheet(lista_de_regras)` junta o texto CSS; `Spec(seletor)`
+#    calcula a especificidade (id * 100 + classe * 10 + tag).
 #
-# 4. `CssTag` (helper de classe): `Classe` de component.pr ja faz
-#    className condicional.
+# 4. `StyleTag(css)` emite um bloco `<style>...</style>`.
 #
 # Os estilos coletados pelas paginas ficam em `Ctx["style"]` (lista de
 # hrefs) — o `Documento` emite <link rel="stylesheet"> para cada um.
-# Para CSS "inline" via <style>, use `CssStyleTag(css)` no seu HTML.
 
 # Emite um <style> com o CSS dado.
 funct StyleTag(str Css) {
@@ -48,7 +45,7 @@ funct StyleAttr(Props) {
     return " style=\"" + E + "\""
 }
 
-# Uma regra CSS: CssRegra(".btn", "color:red;padding:4px")
+# Uma regra CSS: Regra(".btn", "color:red;padding:4px")
 funct Regra(str Seletor, str Corpo) {
     return {"seletor": Seletor, "corpo": Corpo, "ordem": 0}
 }

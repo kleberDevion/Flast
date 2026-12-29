@@ -1,17 +1,17 @@
 from './html' import Esc
 
-# Flast — Component (o "React" do Flast, em sintaxe Jinga)
+# Flast — Component (componentes em sintaxe Jinga)
 #
 # Um COMPONENTE e uma funct que recebe um dict de props e devolve HTML
-# (string).  E a mesma coisa que o React faz com `function Comp(props)`:
+# (string):
 #
 #   funct Titulo(dict Props) {
 #       return "<h1>" + H(Props["texto"]) + "</h1>"
 #   }
 #
-# Uso dentro de uma pagina:
+# Uso dentro de uma pagina (a funcao de entrada pode ter qualquer nome):
 #
-#   funct Render(dict Ctx) {
+#   funct MinhaPagina(dict Ctx) {
 #       return Componente.Compor([
 #           {"comp": Titulo, "props": {"texto": "Ola"}},
 #           {"comp": Lista,  "props": {"itens": ["a", "b"]}}
@@ -20,15 +20,15 @@ from './html' import Esc
 #
 # ou, mais direto, chamando a funct: `Titulo({"texto": "Ola"})`.
 #
-# UTILIDADES (no espirito do React):
+# UTILIDADES:
 #   Componente.Criar(Tag, Attrs, Filhos)   -> cria um elemento ("<tag ...>")
-#   Componente.Compor(Lista)               -> renderiza uma lista de
+#   Componente.Compor(Lista)               -> monta uma lista de
 #                                              {"comp": funct, "props": dict}
 #                                              ou strings cruas
 #   Componente.Props(Padrao, Dados)        -> merge de props com defaults
 #   Componente.Filhos(Props)               -> children (html) do comp
 #   Componente.Classe(Base, Ativo)         -> className condicional
-#   Componente.Repeat(Itens, Funcao)       -> lista renderizada (key opcional)
+#   Componente.Repeat(Itens, Funcao)       -> lista montada (key opcional)
 #   Componente.Se(Ativo, Html)             -> html so se Ativo == True
 #   Componente.Atributos(Dict)             -> " k=\"v\"" escapado
 #
@@ -56,7 +56,7 @@ funct Classe(str Base, bool Ativo) {
     return Base
 }
 
-# Se Ativo, renderiza Html; senao, "".
+# Se Ativo, devolve Html; senao, "".
 funct Se(bool Ativo, str Html) {
     if Ativo == True { return Html }
     return ""
@@ -94,7 +94,7 @@ funct Criar(str Tag, Object Attrs, Object Filhos) {
     return "<" + Tag + At + ">" + FilhoHtml + "</" + Tag + ">"
 }
 
-# Renderiza uma lista de elementos: cada item e
+# Monta uma lista de elementos: cada item e
 #   {"comp": Funct, "props": dict}  ou  uma string (html cru).
 funct Compor(Object Lista) {
     str Saida = "";
@@ -113,7 +113,7 @@ funct Compor(Object Lista) {
     return Saida
 }
 
-# Repete um renderizador para cada item de uma lista.
+# Repete uma montagem para cada item de uma lista.
 funct Repeat(Object Itens, Object Funcao) {
     str Saida = "";
     for each It in Itens {

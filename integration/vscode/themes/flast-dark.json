@@ -3,17 +3,39 @@
   "name": "Flast Dark",
   "type": "dark",
   "colors": {
-    "editor.background": "#1e1e1e",
-    "editor.foreground": "#d4d4d4"
+    "editor.background": "#1E1E1E",
+    "editor.foreground": "#D4D4D4",
+    "editorLineNumber.foreground": "#858585",
+    "editorLineNumber.activeForeground": "#C6C6C6",
+    "editor.selectionBackground": "#264F78",
+    "editor.selectionHighlightBackground": "#ADD6FF26",
+    "editor.lineHighlightBackground": "#282828",
+    "editor.wordHighlightBackground": "#575757B8",
+    "editorCursor.foreground": "#AEAFAD",
+    "editorIndentGuide.background1": "#404040",
+    "editorIndentGuide.activeBackground1": "#707070",
+    "editorBracketMatch.background": "#0064001A",
+    "editorBracketMatch.border": "#888888",
+    "editorBracketHighlight.foreground1": "#FFD700",
+    "editorBracketHighlight.foreground2": "#DA70D6",
+    "editorBracketHighlight.foreground3": "#179FFF",
+    "editorError.foreground": "#F14C4C",
+    "editorWarning.foreground": "#CCA700",
+    "sideBar.background": "#252526",
+    "activityBar.background": "#333333",
+    "statusBar.background": "#007ACC",
+    "titleBar.activeBackground": "#3C3C3C",
+    "tab.activeBackground": "#1E1E1E",
+    "tab.inactiveBackground": "#2D2D2D",
+    "tab.activeBorderTop": "#007ACC"
   },
   "tokenColors": [
     {
-      "name": "Flast: tag de abertura/fechamento (punctuation.definition.tag)",
+      "name": "Flast: tag de abertura/fechamento (<, >, </, />)",
       "scope": [
         "punctuation.definition.tag.fhx",
         "punctuation.definition.tag.begin.fhx",
-        "punctuation.definition.tag.end.fhx",
-        "punctuation.definition.tag"
+        "punctuation.definition.tag.end.fhx"
       ],
       "settings": {
         "foreground": "#808080"
@@ -21,44 +43,234 @@
     },
     {
       "name": "Flast: nome da tag/componente (<Div>, </Main>)",
-      "scope": [
-        "entity.name.tag.fhx",
-        "entity.name.tag"
-      ],
+      "scope": ["entity.name.tag.fhx"],
       "settings": {
         "foreground": "#4EC9B0"
       }
     },
     {
       "name": "Flast: nome do atributo (class=, onClick=)",
-      "scope": [
-        "entity.other.attribute-name.fhx",
-        "entity.other.attribute-name"
-      ],
+      "scope": ["entity.other.attribute-name.fhx"],
       "settings": {
         "foreground": "#9CDCFE"
       }
     },
     {
-      "name": "Flast: meta.tag (wrapper do tag)",
+      "name": "Flast: texto/conteúdo dentro do JSX",
+      "scope": ["text.fhx", "meta.tag.fragment.fhx"],
+      "settings": {
+        "foreground": "#D4D4D4"
+      }
+    },
+    {
+      "name": "Flast: chaves { ... } de expressão no JSX",
       "scope": [
-        "meta.tag.fhx",
-        "meta.tag.other.fhx",
-        "meta.tag.attributes.fhx",
-        "meta.tag"
+        "punctuation.definition.expression.begin.fhx",
+        "punctuation.definition.expression.end.fhx"
       ],
       "settings": {
         "foreground": "#569CD6"
       }
     },
     {
-      "name": "Flast: expressão { ... } dentro de JSX",
+      "name": "Flast: atributo dentro da tag (class=\"...\")",
+      "scope": ["string.quoted.double.fhx", "string.quoted.single.fhx"],
+      "settings": {
+        "foreground": "#CE9178"
+      }
+    },
+    {
+      "name": "Flast: escape em string",
+      "scope": ["constant.character.escape.fhx"],
+      "settings": {
+        "foreground": "#D7BA7D"
+      }
+    },
+
+    {
+      "name": "Jinga: palavras-chave de controle (if, return, for, import, from)",
       "scope": [
-        "punctuation.section.embedded.begin.fhx",
-        "punctuation.section.embedded.end.fhx"
+        "keyword.control.jinga",
+        "keyword.control.verb.jinga",
+        "keyword.control.base.jinga"
+      ],
+      "settings": {
+        "foreground": "#C586C0"
+      }
+    },
+    {
+      "name": "Jinga: operadores lógicos (and, or, not)",
+      "scope": ["keyword.operator.logical.jinga"],
+      "settings": {
+        "foreground": "#569CD6"
+      }
+    },
+    {
+      "name": "Jinga: declaracao/ tipo (funct, str, dict, class, list, int, bool, Entity, static/public)",
+      "scope": [
+        "keyword.jinga",
+        "keyword.declaration.function.jinga",
+        "keyword.declaration.class.jinga",
+        "keyword.modifier.jinga",
+        "storage",
+        "storage.jinga",
+        "storage.type",
+        "storage.type.jinga",
+        "storage.type.class.jinga",
+        "storage.type.function.jinga",
+        "storage.modifier",
+        "storage.modifier.jinga",
+        "storage.type.string.prefix.jinga",
+        "keyword.other",
+        "support.type"
+      ],
+      "settings": {
+        "foreground": "#569CD6"
+      }
+    },
+    {
+      "name": "Jinga: tipos nomeados (entity.name.type, int64_t, excecoes)",
+      "scope": [
+        "entity.name.type",
+        "entity.name.type.class",
+        "entity.name.type.class.jinga",
+        "entity.name.type.jinga",
+        "entity.other.inherited-class",
+        "entity.other.inherited-class.jinga",
+        "support.class",
+        "support.class.exception.jinga"
+      ],
+      "settings": {
+        "foreground": "#4EC9B0"
+      }
+    },
+    {
+      "name": "Jinga: nome de funcao e chamadas",
+      "scope": [
+        "entity.name.function",
+        "entity.name.function.jinga",
+        "entity.name.function.call.jinga",
+        "entity.name.function.decorator.jinga",
+        "support.function",
+        "support.function.builtin.jinga",
+        "meta.function-call",
+        "meta.decorator.jinga",
+        "punctuation.decorator.jinga"
       ],
       "settings": {
         "foreground": "#DCDCAA"
+      }
+    },
+    {
+      "name": "Jinga: variaveis, parametros e propriedades",
+      "scope": [
+        "variable",
+        "variable.parameter",
+        "variable.parameter.jinga",
+        "variable.parameter.model.jinga",
+        "variable.other",
+        "variable.other.property.jinga",
+        "support.variable.dunder.jinga"
+      ],
+      "settings": {
+        "foreground": "#9CDCFE"
+      }
+    },
+    {
+      "name": "Jinga: self",
+      "scope": ["variable.language", "variable.language.self.jinga"],
+      "settings": {
+        "foreground": "#569CD6"
+      }
+    },
+    {
+      "name": "Jinga: strings",
+      "scope": [
+        "string",
+        "string.quoted.double.jinga",
+        "string.quoted.single.jinga",
+        "string.quoted.triple.jinga",
+        "string.quoted.bytes.jinga"
+      ],
+      "settings": {
+        "foreground": "#CE9178"
+      }
+    },
+    {
+      "name": "Jinga: escapes em string",
+      "scope": ["constant.character.escape", "constant.character.escape.jinga"],
+      "settings": {
+        "foreground": "#D7BA7D"
+      }
+    },
+    {
+      "name": "Jinga: template expression { }",
+      "scope": [
+        "punctuation.definition.template-expression.begin.jinga",
+        "punctuation.definition.template-expression.end.jinga"
+      ],
+      "settings": {
+        "foreground": "#569CD6"
+      }
+    },
+    {
+      "name": "Jinga: numeros",
+      "scope": ["constant.numeric", "constant.numeric.jinga"],
+      "settings": {
+        "foreground": "#B5CEA8"
+      }
+    },
+    {
+      "name": "Jinga: booleanos e null",
+      "scope": [
+        "constant.language",
+        "constant.language.boolean.jinga",
+        "constant.language.null.jinga"
+      ],
+      "settings": {
+        "foreground": "#569CD6"
+      }
+    },
+    {
+      "name": "Jinga: operadores e pontuacao",
+      "scope": [
+        "keyword.operator",
+        "keyword.operator.jinga",
+        "punctuation",
+        "punctuation.jinga",
+        "meta.brace"
+      ],
+      "settings": {
+        "foreground": "#D4D4D4"
+      }
+    },
+    {
+      "name": "Jinga: embutido",
+      "scope": ["meta.embedded.jinga"],
+      "settings": {
+        "foreground": "#D4D4D4"
+      }
+    },
+    {
+      "name": "Comentarios",
+      "scope": [
+        "comment",
+        "comment.line",
+        "comment.block",
+        "comment.line.number-sign.jinga",
+        "comment.line.jinga",
+        "comment.block.jinga",
+        "punctuation.definition.comment"
+      ],
+      "settings": {
+        "foreground": "#6A9955"
+      }
+    },
+    {
+      "name": "Erros",
+      "scope": ["invalid", "invalid.illegal"],
+      "settings": {
+        "foreground": "#F44747"
       }
     }
   ]
