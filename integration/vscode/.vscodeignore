@@ -2,6 +2,7 @@
 !package.json
 !language-configuration.json
 !syntaxes/**
+!themes/**
 !src/**
 !server/**
 !README.md

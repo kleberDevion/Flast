@@ -1,0 +1,65 @@
+{
+  "$schema": "vscode://schemas/color-theme",
+  "name": "Flast Dark",
+  "type": "dark",
+  "colors": {
+    "editor.background": "#1e1e1e",
+    "editor.foreground": "#d4d4d4"
+  },
+  "tokenColors": [
+    {
+      "name": "Flast: tag de abertura/fechamento (punctuation.definition.tag)",
+      "scope": [
+        "punctuation.definition.tag.fhx",
+        "punctuation.definition.tag.begin.fhx",
+        "punctuation.definition.tag.end.fhx",
+        "punctuation.definition.tag"
+      ],
+      "settings": {
+        "foreground": "#808080"
+      }
+    },
+    {
+      "name": "Flast: nome da tag/componente (<Div>, </Main>)",
+      "scope": [
+        "entity.name.tag.fhx",
+        "entity.name.tag"
+      ],
+      "settings": {
+        "foreground": "#4EC9B0"
+      }
+    },
+    {
+      "name": "Flast: nome do atributo (class=, onClick=)",
+      "scope": [
+        "entity.other.attribute-name.fhx",
+        "entity.other.attribute-name"
+      ],
+      "settings": {
+        "foreground": "#9CDCFE"
+      }
+    },
+    {
+      "name": "Flast: meta.tag (wrapper do tag)",
+      "scope": [
+        "meta.tag.fhx",
+        "meta.tag.other.fhx",
+        "meta.tag.attributes.fhx",
+        "meta.tag"
+      ],
+      "settings": {
+        "foreground": "#569CD6"
+      }
+    },
+    {
+      "name": "Flast: expressão { ... } dentro de JSX",
+      "scope": [
+        "punctuation.section.embedded.begin.fhx",
+        "punctuation.section.embedded.end.fhx"
+      ],
+      "settings": {
+        "foreground": "#DCDCAA"
+      }
+    }
+  ]
+}

@@ -647,7 +647,7 @@
       "end": "(</)([A-Za-z][\\w.-]*)(>)",
       "endCaptures": {
         "1": {
-          "name": "punctuation.definition.tag.begin.fhx"
+          "name": "punctuation.definition.tag.end.fhx"
         },
         "2": {
           "name": "entity.name.tag.fhx"

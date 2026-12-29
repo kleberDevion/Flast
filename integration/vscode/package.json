@@ -62,12 +62,12 @@
     "flast.jinga": {
      "type": "string",
      "default": "jinga",
-     "description": "Binário do Jinga (pool/jinga) usado para rodar o LSP."
+     "description": "Bin\u00e1rio do Jinga (pool/jinga) usado para rodar o LSP."
     },
     "flast.lsp": {
      "type": "string",
      "default": "",
-     "description": "Caminho do flast-lsp.pr. Vazio = o que vem embutido na extensão."
+     "description": "Caminho do flast-lsp.pr. Vazio = o que vem embutido na extens\u00e3o."
     }
    }
   },
@@ -76,6 +76,13 @@
     "id": "flast-icons",
     "label": "Flast Icons",
     "path": "./file-icons.json"
+   }
+  ],
+  "themes": [
+   {
+    "label": "Flast Dark",
+    "uiTheme": "vs-dark",
+    "path": "./themes/flast-dark.json"
    }
   ]
  },

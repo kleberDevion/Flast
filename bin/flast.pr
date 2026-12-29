@@ -1,0 +1,127 @@
+#!cmd
+# flast — CLI do Flast.
+#
+# Uso:
+#   flast build <projeto>          compila o projeto (transpila .fhx e gera
+#                                  os carregadores) — chama o flast-build
+#   flast build <projeto> --routes   so lista as rotas
+#   flast build <projeto> --sem-jsx  sem transpilar JSX
+#   flast run <projeto> [porta]    compila e sobe o servidor
+#   flast lsp                       inicia o servidor LSP (stdio)
+#   flast version                   versao
+#
+# O build usa o proprio motor da jinga (`jinga ~/.jinga/libs/Flast/flast-build.pr`).
+# O `.gerado/` NAO e binario: e projeto .pr que a jinga carrega em runtime.
+# A CLI so orquestra.
+
+import os
+import sys
+
+str VERSAO = "0.2.0"
+
+funct LibFlast() {
+    str P = os.getenv("FLAST_HOME", "");
+    if P != "" and os.isfile(P + "/flast-build.pr") { return P }
+    str Home = os.getenv("HOME", "");
+    str Padrao = Home + "/.jinga/libs/Flast";
+    if os.isfile(Padrao + "/flast-build.pr") { return Padrao }
+    return "."
+}
+
+funct Uso() {
+    post("flast " + VERSAO + " — CLI do Flast");
+    post("");
+    post("Uso:");
+    post("  flast build <projeto> [--routes|--sem-jsx]  compila o projeto (.fhx -> .pr, carregadores)");
+    post("  flast run <projeto> [porta]                  compila e sobe o servidor");
+    post("  flast lsp [projeto]                          inicia o LSP (stdio)");
+    post("  flast version                                versao");
+    post("");
+    post("O projeto e compilado pelo motor da jinga; o .gerado/ e .pr, nao binario.");
+}
+
+funct CmdBuild(list Args) {
+    str Proj = ".";
+    list Extras = [];
+    int I = 2;
+    while I < len(Args) {
+        str A = Args[I];
+        if A == "--routes" or A == "--sem-jsx" {
+            Extras.append(A)
+        } elif A == "--help" or A == "-h" {
+            Uso();
+            return 0
+        } elif A.startswith("-") == False {
+            Proj = A
+        }
+        I = I + 1
+    }
+    str Build = LibFlast() + "/flast-build.pr";
+    if os.isfile(Build) == False {
+        sys.stderr.write("flast: nao achei flast-build.pr em " + Build + "\n");
+        return 1
+    }
+    post("flast: compilando " + Proj + "...");
+    list Cmd = ["jinga", Build, Proj];
+    for each E in Extras { Cmd.append(E) }
+    os.cmd("jinga " + Build + " " + Proj + " " + " ".join(Extras));
+    return 0
+}
+
+funct CmdRun(list Args) {
+    str Proj = ".";
+    str Porta = "";
+    int I = 2;
+    while I < len(Args) {
+        str A = Args[I];
+        if A.startswith("-") == False {
+            if Proj == "." and os.isdir(A) { Proj = A } else { Porta = A }
+        }
+        I = I + 1
+    }
+    int Rc = CmdBuild(["flast", "build", Proj]);
+    if Rc != 0 { return Rc }
+    str Main = Proj + "/main.pr";
+    if os.isfile(Main) == False {
+        sys.stderr.write("flast: nao achei main.pr em " + Proj + "\n");
+        return 1
+    }
+    if Porta != "" { os.cmd("export FLAST_PORT=" + Porta) }
+    post("flast: subindo " + Main + "...");
+    os.cmd("jinga " + Main);
+    return 0
+}
+
+funct CmdLsp(list Args) {
+    str Lsp = LibFlast() + "/flast-lsp.pr";
+    if os.isfile(Lsp) == False {
+        sys.stderr.write("flast: nao achei flast-lsp.pr em " + Lsp + "\n");
+        return 1
+    }
+    list Cmd = ["jinga", Lsp];
+    if len(Args) > 2 { Cmd.append(Args[2]) }
+    os.cmd("jinga " + Lsp);
+    return 0
+}
+
+funct Principal() {
+    list Args = sys.argv;
+    if len(Args) < 2 { Uso(); return 0 }
+    str Cmd = str(Args[1]);
+    if Cmd == "build" { return CmdBuild(Args) }
+    if Cmd == "run" { return CmdRun(Args) }
+    if Cmd == "lsp" { return CmdLsp(Args) }
+    if Cmd == "version" or Cmd == "--version" or Cmd == "-v" {
+        post("flast " + VERSAO);
+        return 0
+    }
+    if Cmd == "--help" or Cmd == "-h" or Cmd == "help" { Uso(); return 0 }
+    sys.stderr.write("flast: comando desconhecido: " + Cmd + "\n");
+    Uso();
+    return 2
+}
+
+if __name__ == "main" {
+    int R = Principal();
+    sys.exit(R)
+}

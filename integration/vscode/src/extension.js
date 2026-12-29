@@ -1,4 +1,4 @@
-// Flast FHX — a extensão já inicia o LSP (flast-lsp.pr) sozinha:
+// Flast FHX — a extensão já inicia o LSP sozinha:
 // highlighting + completion/hover/diagnostics/symbols/definition.
 // Não há outro lugar para configurar: `flast.jinga` (binário) e `flast.lsp`
 // (caminho do server; vazio = o embutido no VSIX) ficam nas configurações
@@ -13,6 +13,10 @@ let client;
 function caminhoDoLsp(context, cfg) {
   const configurado = cfg.get('lsp');
   if (configurado) return configurado;
+  // o LSP do Flast é o servidor Node (baseado no motor LSP da jinga: `--ast`/
+  // `--check` sobre o .fhx transpilado).  O .pr antigo fica como fallback.
+  const js = path.join(context.extensionPath, 'server', 'flast-lsp.js');
+  if (fs.existsSync(js)) return js;
   return path.join(context.extensionPath, 'server', 'flast-lsp.pr');
 }
 
@@ -25,18 +29,16 @@ function ativar(context) {
     return;
   }
   const { LanguageClient, TransportKind } = require('vscode-languageclient/node');
-  const server = {
-    command: jinga,
-    args: [lsp],
-    transport: TransportKind.stdio
-  };
   const raiz = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
+  const ehJs = lsp.endsWith('.js');
+  const comando = ehJs ? (process.execPath || 'node') : jinga;
+  const server = { command: comando, args: [lsp], transport: TransportKind.stdio };
   client = new LanguageClient(
     'flast',
     'Flast Language Server',
-    { command: jinga, args: [lsp] },
+    server,
     {
-      documentSelector: [{ language: 'fhx' }],
+      documentSelector: [{ language: 'fhx' }, { language: 'flast-config' }],
       workspaceFolder: raiz
     }
   );
