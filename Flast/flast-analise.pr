@@ -416,7 +416,9 @@ funct ClassificarFonte(str Src) {
 
     # boundary (error/not-found): entrada com markup que representa 404 ou
     # erro.  Pode receber (Ctx, Err) — dois dicts — ou apenas (Ctx).
-    list Nf = ["404", "not found", "not-found", "não encontr", "nao encontr", "não existe", "nao existe", "inexistente", "pagina nao encontrada", "página não encontrada"];
+    # "404" sozinho aparece em comparacoes de status (ex.: St == 404) de
+    # paginas comuns; o texto de 404 precisa estar no markup/conteudo.
+    list Nf = [">404<", ">404 ", "404</", "404 —", "404 -", "erro 404", "error 404", "not found", "not-found", "não encontr", "nao encontr", "não existe", "nao existe", "inexistente", "pagina nao encontrada", "página não encontrada"];
     list ErrSig = ["erro interno", "internal server error", "internal error", "algo deu errado", "ocorreu um erro", "falha inesperada", "erro 500", "500 —", "500 -", "<h1>500"];
     if Markup == True {
         if Np >= 2 {

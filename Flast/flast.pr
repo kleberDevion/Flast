@@ -224,11 +224,59 @@ funct RodarMiddlewares(Object Rota, Object Ctx) {
     return True
 }
 
+# ---------------------------------------------------------------------------
+# Validacao de cabecalhos, redirects e cookies
+# ---------------------------------------------------------------------------
+# Nome de cabecalho HTTP (RFC 7230 token): ASCII visivel sem separadores.
+funct _NomeCabecalhoOk(str Nome) {
+    if Nome == "" { return False }
+    str Permitidos = "!#$%&'*+-.^_`|~";
+    int I = 0;
+    while I < len(Nome) {
+        str C = Nome[I];
+        int O = int(ord(C));
+        bool Ok = False;
+        if O >= 48 and O <= 57 { Ok = True }
+        elif O >= 65 and O <= 90 { Ok = True }
+        elif O >= 97 and O <= 122 { Ok = True }
+        elif Permitidos.find(C) >= 0 { Ok = True }
+        if Ok == False { return False }
+        I = I + 1
+    }
+    return True
+}
+
+# Valor de cabecalho: somente ASCII imprimivel (sem CR, LF, NUL, controles).
+funct _ValorCabecalhoOk(str Valor) {
+    int I = 0;
+    while I < len(Valor) {
+        int O = int(ord(Valor[I]));
+        if O < 32 or O > 126 { return False }
+        I = I + 1
+    }
+    return True
+}
+
+funct _LocationOk(str Alvo) {
+    if Alvo == "" { return False }
+    if Alvo.strip() != Alvo { return False }
+    return _ValorCabecalhoOk(Alvo)
+}
+
+# Redirect com Location validado: CR/LF ou controles viram 400, nunca header.
+funct _RespostaDeRedirect(Object Alvo, int Status) {
+    str A = str(Alvo);
+    if _LocationOk(A) == False {
+        return JinkerResponse().send("400 — redirect invalido", 400).header("Content-Type", "text/plain; charset=utf-8")
+    }
+    return JinkerResponse().status(Status).header("Location", A)
+}
+
 # Resposta imediata para um Ctx que pediu para parar.
 funct RespostaDeParada(Object Ctx) {
     if _Fl_EhRedirect(Ctx) == True {
         dict R = Ctx["redirect"];
-        return JinkerResponse().status(int(R["status"])).header("Location", str(R["alvo"]))
+        return _RespostaDeRedirect(R["alvo"], int(R["status"]))
     }
     if _Fl_EhResposta(Ctx) == True { return RespostaDeCtx(Ctx) }
     if _Fl_EhErro(Ctx) == True { return RespostaDeErroCtx(Ctx) }
@@ -253,18 +301,164 @@ funct RespostaDeErroCtx(Object Ctx) {
     return JinkerResponse().json(Payload, Status)
 }
 
-# Aplica ao JinkerResponse os headers/cookies do Ctx.
-funct AplicarCabecalhos(Object Resp, Object Ctx) {
-    S = Resp;
-    dict Ho = Ctx.get("headers_out", {});
-    for each K in Ho.keys() {
-        S = S.header(str(K), str(Ho[K]))
+# Cookie-octet (RFC 6265): sem espaco, aspas, virgula, ponto-e-virgula,
+# barra invertida, controles ou nao-ASCII.
+funct _CookieValorOk(str Valor) {
+    int I = 0;
+    while I < len(Valor) {
+        int O = int(ord(Valor[I]));
+        bool Ok = False;
+        if O == 33 { Ok = True }
+        elif O >= 35 and O <= 43 { Ok = True }
+        elif O >= 45 and O <= 58 { Ok = True }
+        elif O >= 60 and O <= 91 { Ok = True }
+        elif O >= 93 and O <= 126 { Ok = True }
+        if Ok == False { return False }
+        I = I + 1
     }
-    list Sc = Ctx.get("set_cookies", []);
-    for each C in Sc {
-        S = S.header("Set-Cookie", str(C))
+    return True
+}
+
+# Converte uma linha "Set-Cookie" crua em cookie() do JinkerResponse.
+# .header("Set-Cookie", ...) guarda headers num dict e o segundo cookie
+# sobrescreveria o primeiro; .cookie() e o unico caminho que acumula linhas.
+# Linha com controle/atributo invalido ou repetido e descartada (nunca vira
+# header cru).
+funct _AplicarCookieCru(Resp, Object Bruto) {
+    str S = str(Bruto);
+    if _ValorCabecalhoOk(S) == False { return Resp }
+    list Partes = S.split(";");
+    if len(Partes) == 0 { return Resp }
+    str Par = str(Partes[0]).strip();
+    int Eq = Par.find("=");
+    if Eq < 0 { return Resp }
+    str Nome = Par[0:Eq].strip();
+    str Valor = Par[Eq + 1:].strip();
+    if _NomeCabecalhoOk(Nome) == False { return Resp }
+    if _CookieValorOk(Valor) == False { return Resp }
+    str Path = "/";
+    str Same = "";
+    str Dom = "";
+    bool Http = False;
+    bool Sec = False;
+    bool ViuPath = False;
+    bool ViuSame = False;
+    bool ViuDom = False;
+    bool ViuMax = False;
+    Max = Null;
+    int I = 1;
+    while I < len(Partes) {
+        str P = str(Partes[I]).strip();
+        if P == "" { I = I + 1; continue }
+        str Pl = P.lower();
+        if Pl == "httponly" {
+            if Http == True { return Resp }
+            Http = True
+        } elif Pl == "secure" {
+            if Sec == True { return Resp }
+            Sec = True
+        } elif Pl.startswith("path=") {
+            if ViuPath == True { return Resp }
+            ViuPath = True;
+            Path = P[5:].strip()
+        } elif Pl.startswith("domain=") {
+            if ViuDom == True { return Resp }
+            ViuDom = True;
+            Dom = P[7:].strip()
+        } elif Pl.startswith("samesite=") {
+            if ViuSame == True { return Resp }
+            ViuSame = True;
+            str Sv = P[9:].strip();
+            str Sl = Sv.lower();
+            if Sl == "lax" { Same = "Lax" }
+            elif Sl == "strict" { Same = "Strict" }
+            elif Sl == "none" { Same = "None" }
+            else { return Resp }
+        } elif Pl.startswith("max-age=") {
+            if ViuMax == True { return Resp }
+            ViuMax = True;
+            try { Max = int(P[8:].strip()) } catch (Exception E) { Max = Null }
+        }
+        I = I + 1
+    }
+    if Path == "" { Path = "/" }
+    if Path.startswith("/") == False { return Resp }
+    if Path.find(" ") >= 0 { return Resp }
+    if Dom.find(" ") >= 0 { return Resp }
+    if Http == True and Same != "" { return Resp.cookie(Nome, Valor, path=Path, max_age=Max, httponly=True, secure=Sec, samesite=Same, domain=Dom) }
+    if Http == True { return Resp.cookie(Nome, Valor, path=Path, max_age=Max, httponly=True, secure=Sec, samesite="", domain=Dom) }
+    if Same != "" { return Resp.cookie(Nome, Valor, path=Path, max_age=Max, httponly=False, secure=Sec, samesite=Same, domain=Dom) }
+    return Resp.cookie(Nome, Valor, path=Path, max_age=Max, httponly=False, secure=Sec, samesite="", domain=Dom)
+}
+
+# Cabecalhos de seguranca padrao (podem ser sobrescritos por headers_out).
+funct _TemOverride(Object Ho, str Nome) {
+    str Alvo = Nome.lower();
+    for each K in Ho.keys() {
+        if str(K).lower() == Alvo and _NomeCabecalhoOk(str(K)) == True and _ValorCabecalhoOk(str(Ho[K])) == True {
+            return True
+        }
+    }
+    return False
+}
+
+funct _ComSeguranca(Resp, Object Ho) {
+    S = Resp;
+    if _TemOverride(Ho, "X-Content-Type-Options") == False {
+        S = S.header("X-Content-Type-Options", "nosniff")
+    }
+    if _TemOverride(Ho, "Referrer-Policy") == False {
+        S = S.header("Referrer-Policy", "strict-origin-when-cross-origin")
+    }
+    if _TemOverride(Ho, "X-Frame-Options") == False {
+        S = S.header("X-Frame-Options", "SAMEORIGIN")
     }
     return S
+}
+
+# Aplica ao JinkerResponse os headers/cookies do Ctx + seguranca padrao.
+funct AplicarCabecalhos(Resp, Object Ctx) {
+    S = Resp;
+    dict Ho = {};
+    list Sc = [];
+    if type(Ctx) == "dict" {
+        H = Ctx.get("headers_out", {});
+        if type(H) == "dict" { Ho = H }
+        L = Ctx.get("set_cookies", []);
+        if type(L) == "list" { Sc = L }
+    }
+    S = _ComSeguranca(S, Ho);
+    for each K in Ho.keys() {
+        str Nome = str(K);
+        str Valor = str(Ho[K]);
+        if _NomeCabecalhoOk(Nome) == True and _ValorCabecalhoOk(Valor) == True {
+            S = S.header(Nome, Valor)
+        }
+    }
+    for each C in Sc {
+        S = _AplicarCookieCru(S, C)
+    }
+    return S
+}
+
+# Normaliza o retorno de um handler em JinkerResponse (sem reescrever um
+# JinkerResponse que o proprio handler ja montou).
+funct _RespostaDeValor(Valor, int StatusPadrao) {
+    if Valor == Null { return JinkerResponse().send("", 204) }
+    str T = type(Valor);
+    if T == "JinkerResponse" { return Valor }
+    if T == "tup" {
+        if len(Valor) >= 2 {
+            int St = int(Valor[1]);
+            R = _RespostaDeValor(Valor[0], StatusPadrao);
+            if type(R) == "JinkerResponse" { return R.status(St) }
+            return R
+        }
+        if len(Valor) == 1 { return _RespostaDeValor(Valor[0], StatusPadrao) }
+        return JinkerResponse().send("", StatusPadrao)
+    }
+    if T == "dict" or T == "list" { return JinkerResponse().json(Valor, StatusPadrao) }
+    return JinkerResponse().send(str(Valor), StatusPadrao)
 }
 
 # ---------------------------------------------------------------------------
@@ -276,7 +470,7 @@ funct AtenderPagina(Object Rota, Object Ctx) {
     bool OkMw = RodarMiddlewares(Rota, Ctx);
     if OkMw == False {
         Parada = RespostaDeParada(Ctx);
-        if Parada != Null { return Parada }
+        if Parada != Null { return AplicarCabecalhos(Parada, Ctx) }
     }
 
     # 2) o arquivo da pagina (carregado pelo build)
@@ -284,7 +478,7 @@ funct AtenderPagina(Object Rota, Object Ctx) {
     if Pg == Null {
         _AnotaErro("pagina", "nao carregada: " + Rota["rel"]);
         str H = "<h1>500 — pagina nao carregada: " + Esc(Rota["rel"]) + "</h1>";
-        return JinkerResponse().send(H, 500).header("Content-Type", "text/html; charset=utf-8")
+        return AplicarCabecalhos(RespHtml(H, 500), Ctx)
     }
 
     # 3) executa a funcao de entrada da pagina
@@ -302,7 +496,7 @@ funct AtenderPagina(Object Rota, Object Ctx) {
     # 4) a pagina pode ter pedido redirect/404/erro pelo Ctx
     if _Fl_EhRedirect(Ctx) == True {
         dict R = Ctx["redirect"];
-        return JinkerResponse().status(int(R["status"])).header("Location", str(R["alvo"]))
+        return AplicarCabecalhos(_RespostaDeRedirect(R["alvo"], int(R["status"])), Ctx)
     }
     if _Fl_EhErro(Ctx) == True { return AtenderErro(Rota, Ctx, Ctx["error"]) }
     if Falhou == True {
@@ -403,20 +597,21 @@ funct AtenderRota(Object Rota, Object Ctx, Object Verbo) {
     bool OkMw = RodarMiddlewares(Rota, Ctx);
     if OkMw == False {
         Parada = RespostaDeParada(Ctx);
-        if Parada != Null { return Parada }
+        if Parada != Null { return AplicarCabecalhos(Parada, Ctx) }
     }
 
     F = Pegar(Rota["arquivo"], "route");
     if F == Null {
         _AnotaErro("route handler", "nao carregado: " + Rota["rel"]);
         dict Payload = {"error": True, "code": 500, "message": "route handler nao carregado"};
-        return JinkerResponse().json(Payload, 500)
+        return AplicarCabecalhos(JinkerResponse().json(Payload, 500), Ctx)
     }
 
     str VerboL = Verbo.lower();
     if F.has(VerboL) == False {
         dict Payload = {"error": True, "code": 405, "message": "metodo nao permitido: " + Verbo};
-        return JinkerResponse().json(Payload, 405).header("Allow", VerbosDe(F))
+        RespAllow = JinkerResponse().json(Payload, 405).header("Allow", VerbosDe(F));
+        return AplicarCabecalhos(RespAllow, Ctx)
     }
 
     Ret = Null;
@@ -425,22 +620,18 @@ funct AtenderRota(Object Rota, Object Ctx, Object Verbo) {
     } catch (Exception E) {
         _AnotaErro("route " + Rota["rel"], E);
         dict Payload = {"error": True, "code": 500, "message": str(E)};
-        return JinkerResponse().json(Payload, 500)
+        return AplicarCabecalhos(JinkerResponse().json(Payload, 500), Ctx)
     }
 
     if _Fl_EhRedirect(Ctx) == True {
         dict R = Ctx["redirect"];
-        return JinkerResponse().status(int(R["status"])).header("Location", str(R["alvo"]))
+        return AplicarCabecalhos(_RespostaDeRedirect(R["alvo"], int(R["status"])), Ctx)
     }
-    if _Fl_EhErro(Ctx) == True { return RespostaDeErroCtx(Ctx) }
-    if _Fl_EhResposta(Ctx) == True { return RespostaDeCtx(Ctx) }
+    if _Fl_EhErro(Ctx) == True { return AplicarCabecalhos(RespostaDeErroCtx(Ctx), Ctx) }
+    if _Fl_EhResposta(Ctx) == True { return AplicarCabecalhos(RespostaDeCtx(Ctx), Ctx) }
 
-    if Ret == Null { return JinkerResponse().send("", 204) }
-
-    str T = type(Ret);
-    if T == "tuple" { return JinkerResponse().json(Ret[0], int(Ret[1])) }
-    if T == "dict" or T == "list" { return JinkerResponse().json(Ret, 200) }
-    return JinkerResponse().send(str(Ret), 200)
+    Resp = _RespostaDeValor(Ret, 200);
+    return AplicarCabecalhos(Resp, Ctx)
 }
 
 # ---------------------------------------------------------------------------
@@ -460,7 +651,7 @@ funct AtenderRedirect(Object Rota, Object Ctx) {
     elif V != "" {
         try { St = int(V) } catch (Exception E) { St = 307 }
     }
-    return JinkerResponse().status(St).header("Location", Alvo)
+    return AplicarCabecalhos(_RespostaDeRedirect(Alvo, St), {})
 }
 
 # ---------------------------------------------------------------------------
@@ -502,7 +693,7 @@ funct Despachar(Object Path, Object Metodo) {
     if Tipo == "page" {
         if Metodo != "GET" and Metodo != "HEAD" {
             dict Payload = {"error": True, "code": 405, "message": "metodo invalido: " + Metodo + " " + Url};
-            return JinkerResponse().json(Payload, 405).header("Allow", "GET, HEAD")
+            return AplicarCabecalhos(JinkerResponse().json(Payload, 405).header("Allow", "GET, HEAD"), Ctx)
         }
         return AtenderPagina(Rota, Ctx)
     }
@@ -521,7 +712,7 @@ funct Pagina404(Object Url) {
         return AtenderNaoEncontrado(Nr, Ctx)
     }
     str H = "<h1>404 — nao encontrado: " + Esc(Url) + "</h1>";
-    return JinkerResponse().send(H, 404).header("Content-Type", "text/html; charset=utf-8")
+    return AplicarCabecalhos(RespHtml(H, 404), {})
 }
 
 # ---------------------------------------------------------------------------
@@ -533,7 +724,7 @@ funct HandlerFallback() {
         return Despachar(str(request.path), str(request.method))
     } catch (Exception E) {
         post("[flast] ERRO no handler: " + str(E))
-        return JinkerResponse().send("Flast internal error: " + str(E), 500)
+        return AplicarCabecalhos(JinkerResponse().send("Flast internal error: " + str(E), 500), {})
     }
 }
 
@@ -697,13 +888,13 @@ funct ServirStatic(str Url) {
     str Rel = Url[8:];
     # bloqueia traversal
     if Rel.find("..") >= 0 {
-        return JinkerResponse().send("400", 400)
+        return AplicarCabecalhos(JinkerResponse().send("400", 400), {})
     }
     str Arq = _PastaStatic() + "/" + Rel;
     if os.isfile(Arq) == False {
-        return JinkerResponse().send("404 — static nao encontrado: " + Rel, 404).header("Content-Type", "text/plain; charset=utf-8")
+        return AplicarCabecalhos(JinkerResponse().send("404 — static nao encontrado: " + Rel, 404).header("Content-Type", "text/plain; charset=utf-8"), {})
     }
-    return _Fl_EnviarArquivo(Arq)
+    return AplicarCabecalhos(_Fl_EnviarArquivo(Arq), {})
 }
 
 # Lista os CSS da pasta static do projeto (para o head).
